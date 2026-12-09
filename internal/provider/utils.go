@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -37,4 +38,13 @@ func (v stringUUIDValidator) ValidateString(_ context.Context, req validator.Str
 
 func stringUUIDValidate() stringUUIDValidator {
 	return stringUUIDValidator{}
+}
+
+// The SDK only exposes API failures as formatted strings, e.g.
+// "API error: error in response: status code 404 Not Found: ...". The server also answers 404
+// when the caller has lost access, which Terraform should treat the same as a deletion.
+var notFoundErrorRegex = regexp.MustCompile(`\bstatus code 404\b`)
+
+func isNotFoundError(err error) bool {
+	return err != nil && notFoundErrorRegex.MatchString(err.Error())
 }

@@ -13,28 +13,13 @@ The `project` resource manages projects in Bitwarden Secrets Manager.
 ## Example usage
 
 ```terraform
-terraform {
-  required_providers {
-    bitwarden-secrets = {
-      source = "registry.terraform.io/bitwarden/bitwarden-secrets"
-    }
-  }
-}
-
-# Create a project in Bitwarden Secrets Manager
 resource "bitwarden-secrets_project" "example" {
   name = "terraform-example-project"
 }
 
-# Output the project details
-output "project" {
-  value = {
-    id              = bitwarden-secrets_project.example.id
-    name            = bitwarden-secrets_project.example.name
-    organization_id = bitwarden-secrets_project.example.organization_id
-    creation_date   = bitwarden-secrets_project.example.creation_date
-    revision_date   = bitwarden-secrets_project.example.revision_date
-  }
+resource "bitwarden-secrets_secret" "example" {
+  key        = "db_service_account"
+  project_id = bitwarden-secrets_project.example.id
 }
 ```
 
@@ -43,11 +28,20 @@ output "project" {
 
 ### Required
 
-- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager.
+- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.
 
 ### Read-Only
 
 - `creation_date` (String) String representation of the `creation_date` of the project.
 - `id` (String) String representation of the `ID` of the project inside Bitwarden Secrets Manager.
-- `organization_id` (String) String representation of the `ID` of the organization to which the project belongs.
+- `organization_id` (String) String representation of the `ID` of the organization to which the project belongs. This is always the `organization_id` configured on the provider.
 - `revision_date` (String) String representation of the `revision_date` of the project.
+
+## Import
+
+Import is supported using the following syntax:
+
+```shell
+# A project can be imported by specifying its UUID.
+terraform import bitwarden-secrets_project.example 00000000-0000-0000-0000-000000000000
+```

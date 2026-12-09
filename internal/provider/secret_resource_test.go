@@ -1,7 +1,11 @@
 package provider
 
 import (
+	"context"
 	"fmt"
+	"github.com/bitwarden/sdk-go/v2"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -643,4 +647,196 @@ func TestAccResourceSecretDynamicSecret(t *testing.T) {
 			return nil
 		},
 	})
+}
+
+func TestAccResourceSecretRecreatedWhenDeletedOutsideTerraform(t *testing.T) {
+	secretKey := "Test-Secret-" + generateRandomString()
+	secretValue := generateRandomString()
+	projectName := "Test-Project-" + generateRandomString()
+
+	bitwardenClient, organizationId, err := newBitwardenClient()
+	if err != nil {
+		t.Fatalf("Error creating bitwardenClient: %s", err)
+	}
+
+	project, preCheckError := bitwardenClient.Projects().Create(organizationId, projectName)
+	if preCheckError != nil {
+		t.Fatal("Error creating test project for provider validation.")
+	}
+
+	var secretID string
+
+	config := SecretResourceConfig{}
+	config.key = types.StringValue(secretKey)
+	config.value = types.StringValue(secretValue)
+	config.projectId = types.StringValue(project.ID)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: buildProviderConfigFromEnvFile(t) + buildSecretResourceConfig(config),
+				Check: func(s *terraform.State) error {
+					secretID = s.RootModule().Resources["bitwarden-secrets_secret.test"].Primary.ID
+					return nil
+				},
+			},
+			{
+				PreConfig: func() {
+					if _, deleteErr := bitwardenClient.Secrets().Delete([]string{secretID}); deleteErr != nil {
+						t.Fatalf("Error deleting secret outside of terraform: %s", deleteErr)
+					}
+				},
+				Config:             buildProviderConfigFromEnvFile(t) + buildSecretResourceConfig(config),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+		CheckDestroy: func(state *terraform.State) error {
+			_, cleanUpErr := bitwardenClient.Projects().Delete([]string{project.ID})
+			if cleanUpErr != nil {
+				t.Fatalf("Error cleaning up test project: %s", cleanUpErr.Error())
+			}
+			return nil
+		},
+	})
+}
+
+func newTestSecretState(t *testing.T, r *secretResource) tfsdk.State {
+	t.Helper()
+	ctx := context.Background()
+
+	schemaResp := &fwresource.SchemaResponse{}
+	r.Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	if schemaResp.Diagnostics.HasError() {
+		t.Fatalf("unexpected schema diagnostics: %v", schemaResp.Diagnostics)
+	}
+
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	diags := state.Set(ctx, secretResourceModel{
+		ID:             types.StringValue(fakeSecretID),
+		Key:            types.StringValue("key"),
+		Value:          types.StringValue("value"),
+		Note:           types.StringValue(""),
+		ProjectID:      types.StringValue(fakeProjectID),
+		OrganizationID: types.StringValue(fakeOrganizationID),
+		CreationDate:   types.StringValue("2026-01-01 00:00:00 +0000 UTC"),
+		RevisionDate:   types.StringValue("2026-01-01 00:00:00 +0000 UTC"),
+		AvoidAmbiguous: types.BoolValue(false),
+		Length:         types.Int64Value(64),
+		Lowercase:      types.BoolValue(true),
+		MinLowercase:   types.Int64Value(1),
+		MinNumber:      types.Int64Value(1),
+		MinSpecial:     types.Int64Value(1),
+		MinUppercase:   types.Int64Value(1),
+		Numbers:        types.BoolValue(true),
+		Special:        types.BoolValue(false),
+		Uppercase:      types.BoolValue(true),
+	})
+	if diags.HasError() {
+		t.Fatalf("unexpected state diagnostics: %v", diags)
+	}
+	return state
+}
+
+func TestSecretResourceReadRemovesResourceWhenNotFound(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getErr = errFakeNotFound
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	if !resp.State.Raw.IsNull() {
+		t.Fatal("expected the secret to be removed from state")
+	}
+}
+
+func TestSecretResourceReadReportsOtherErrors(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getErr = fmt.Errorf("API error: error in response: status code 401 Unauthorized: ")
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic")
+	}
+}
+
+func TestSecretResourceReadHandlesSecretWithoutProject(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getResponse = &sdk.SecretResponse{
+		ID:             fakeSecretID,
+		Key:            "key",
+		Value:          "value",
+		OrganizationID: fakeOrganizationID,
+		ProjectID:      nil,
+	}
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+
+	var got secretResourceModel
+	resp.State.Get(ctx, &got)
+	if !got.ProjectID.IsNull() {
+		t.Errorf("expected project_id to be null, got %q", got.ProjectID.ValueString())
+	}
+}
+
+func TestSecretResourceDeleteIgnoresNotFound(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.deleteErr = errFakeNotFound
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.DeleteResponse{State: state}
+	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+}
+
+func TestSecretResourceDeleteHandlesEmptyResponse(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.deleteResponse = &sdk.SecretsDeleteResponse{}
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.DeleteResponse{State: state}
+	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic")
+	}
+}
+
+func TestProjectIDHelpers(t *testing.T) {
+	empty := ""
+	id := fakeProjectID
+	if !projectIDState(nil).IsNull() || !projectIDState(&empty).IsNull() {
+		t.Error("expected a missing project id to map to null")
+	}
+	if projectIDState(&id).ValueString() != id {
+		t.Error("expected the project id to be kept")
+	}
+	if projectIDsArgument("") != nil {
+		t.Error("expected no project ids for an empty project id")
+	}
+	if got := projectIDsArgument(id); len(got) != 1 || got[0] != id {
+		t.Errorf("unexpected project ids: %v", got)
+	}
 }

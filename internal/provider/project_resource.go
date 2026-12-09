@@ -1,17 +1,22 @@
 package provider
 
 import (
+	"context"
 	"fmt"
+	"regexp"
+	"strings"
 
-	"github.com/bitwarden/sdk-go"
+	"github.com/bitwarden/sdk-go/v2"
+	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
-	"golang.org/x/net/context"
 )
 
 var (
@@ -20,6 +25,10 @@ var (
 	_ resource.ResourceWithConfigure   = &projectResource{}
 	_ resource.ResourceWithImportState = &projectResource{}
 )
+
+// The SDK trims project names before encrypting them, so a name with surrounding whitespace
+// would come back different from the configuration and fail with an inconsistent result.
+var projectNameRegex = regexp.MustCompile(`\A[^\s\p{Z}]([\s\S]*[^\s\p{Z}])?\z`)
 
 // NewProjectResource is a helper function to simplify the provider implementation.
 func NewProjectResource() resource.Resource {
@@ -58,13 +67,17 @@ func (p *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"name": schema.StringAttribute{
-				Description:         "String representation of the name of the project inside Bitwarden Secrets Manager.",
-				MarkdownDescription: "String representation of the `name` of the project inside Bitwarden Secrets Manager.",
+				Description:         "String representation of the name of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.",
+				MarkdownDescription: "String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.",
 				Required:            true,
+				Validators: []validator.String{
+					stringvalidator.UTF8LengthBetween(1, 500),
+					stringvalidator.RegexMatches(projectNameRegex, "must not be empty or start or end with whitespace"),
+				},
 			},
 			"organization_id": schema.StringAttribute{
-				Description:         "String representation of the ID of the organization to which the project belongs.",
-				MarkdownDescription: "String representation of the `ID` of the organization to which the project belongs.",
+				Description:         "String representation of the ID of the organization to which the project belongs. This is always the organization configured on the provider.",
+				MarkdownDescription: "String representation of the `ID` of the organization to which the project belongs. This is always the `organization_id` configured on the provider.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
@@ -131,10 +144,8 @@ func (p *projectResource) Configure(ctx context.Context, req resource.ConfigureR
 }
 
 func (p *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	// Retrieve values from plan
 	var plan projectResourceModel
-	diags := req.Plan.Get(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -161,25 +172,16 @@ func (p *projectResource) Create(ctx context.Context, req resource.CreateRequest
 
 	var state projectResourceModel
 	state.ID = types.StringValue(project.ID)
-	state.Name = types.StringValue(project.Name)
-	state.OrganizationID = types.StringValue(project.OrganizationID)
-	state.CreationDate = types.StringValue(project.CreationDate.String())
-	state.RevisionDate = types.StringValue(project.RevisionDate.String())
+	setProjectState(&state, project)
 
-	// Set state to fully populated data
-	diags = resp.State.Set(ctx, state)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
 func (p *projectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	tflog.Info(ctx, "Reading Project Resource")
 
 	var state projectResourceModel
-	diags := req.State.Get(ctx, &state)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -194,6 +196,13 @@ func (p *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	project, err := p.bitwardenClient.Projects().Get(state.ID.ValueString())
 	if err != nil {
+		if isNotFoundError(err) {
+			tflog.Warn(ctx, "Project not found or no longer accessible, removing it from state", map[string]interface{}{
+				"id": state.ID.ValueString(),
+			})
+			resp.State.RemoveResource(ctx)
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Unable to Read Project with id: "+state.ID.ValueString(),
 			err.Error(),
@@ -201,31 +210,30 @@ func (p *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 
-	state.Name = types.StringValue(project.Name)
-	state.OrganizationID = types.StringValue(project.OrganizationID)
-	state.CreationDate = types.StringValue(project.CreationDate.String())
-	state.RevisionDate = types.StringValue(project.RevisionDate.String())
-
-	// Set state
-	diags = resp.State.Set(ctx, &state)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	// Only an import (no organization in state yet) is checked, so existing projects keep
+	// refreshing whatever organization the provider is configured with.
+	if state.OrganizationID.IsNull() && !strings.EqualFold(project.OrganizationID, p.organizationId) {
+		resp.Diagnostics.AddError(
+			"Project Belongs to a Different Organization",
+			fmt.Sprintf("The project with id %s belongs to organization %s, but the provider is configured for organization %s.", project.ID, project.OrganizationID, p.organizationId),
+		)
 		return
 	}
+
+	setProjectState(&state, project)
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 func (p *projectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Retrieve values from plan
 	var plan projectResourceModel
-	diags := req.Plan.Get(ctx, &plan)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	var state projectResourceModel
-	diags = req.State.Get(ctx, &state)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -240,34 +248,25 @@ func (p *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	project, err := p.bitwardenClient.Projects().Update(
 		state.ID.ValueString(),
-		p.organizationId,
+		state.OrganizationID.ValueString(),
 		plan.Name.ValueString(),
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(
-			"Unable to Update Project",
+			"Unable to Update Project with id: "+state.ID.ValueString(),
 			err.Error(),
 		)
 		return
 	}
 
-	state.Name = types.StringValue(project.Name)
-	state.OrganizationID = types.StringValue(project.OrganizationID)
-	state.CreationDate = types.StringValue(project.CreationDate.String())
-	state.RevisionDate = types.StringValue(project.RevisionDate.String())
+	setProjectState(&state, project)
 
-	// Set state to fully populated data
-	diags = resp.State.Set(ctx, state)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
 func (p *projectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state projectResourceModel
-	diags := req.State.Get(ctx, &state)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -282,21 +281,44 @@ func (p *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 
 	projectDeleteResponse, err := p.bitwardenClient.Projects().Delete([]string{state.ID.ValueString()})
 	if err != nil {
+		if isNotFoundError(err) {
+			return
+		}
 		resp.Diagnostics.AddError(
-			"Unable to Delete Project",
+			"Unable to Delete Project with id: "+state.ID.ValueString(),
 			err.Error(),
+		)
+		return
+	}
+	if projectDeleteResponse == nil || len(projectDeleteResponse.Data) == 0 {
+		resp.Diagnostics.AddError(
+			"Unable to Delete Project with id: "+state.ID.ValueString(),
+			"The server returned an empty delete response.",
 		)
 		return
 	}
 	if projectDeleteResponse.Data[0].Error != nil {
 		resp.Diagnostics.AddError(
-			"Error deleting Project",
+			"Unable to Delete Project with id: "+state.ID.ValueString(),
 			*projectDeleteResponse.Data[0].Error,
 		)
 	}
 }
 
 func (p *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Retrieve import ID and save to id attribute
+	if err := uuid.Validate(req.ID); err != nil {
+		resp.Diagnostics.AddError(
+			"Invalid Import ID",
+			fmt.Sprintf("The import ID must be the UUID of a project, got: %q", req.ID),
+		)
+		return
+	}
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+func setProjectState(state *projectResourceModel, project *sdk.ProjectResponse) {
+	state.Name = types.StringValue(project.Name)
+	state.OrganizationID = types.StringValue(project.OrganizationID)
+	state.CreationDate = types.StringValue(project.CreationDate.String())
+	state.RevisionDate = types.StringValue(project.RevisionDate.String())
 }

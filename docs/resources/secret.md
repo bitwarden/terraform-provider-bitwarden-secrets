@@ -121,3 +121,12 @@ EOF
 - `id` (String) String representation of the `ID` of the secret inside Bitwarden Secrets Manager.
 - `organization_id` (String) String representation of the `ID` of the organization to which the secret belongs.
 - `revision_date` (String) String representation of the revision date of the secret.
+
+## Import
+
+Import is supported using the following syntax:
+
+```shell
+# A secret can be imported by specifying its UUID.
+terraform import bitwarden-secrets_secret.example 00000000-0000-0000-0000-000000000000
+```

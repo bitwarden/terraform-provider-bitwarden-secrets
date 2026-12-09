@@ -291,7 +291,7 @@ func (s *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 		value,
 		plan.Note.ValueString(),
 		s.organizationId,
-		[]string{plan.ProjectID.ValueString()},
+		projectIDsArgument(plan.ProjectID.ValueString()),
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -306,7 +306,7 @@ func (s *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 	state.Key = types.StringValue(secret.Key)
 	state.Value = types.StringValue(secret.Value)
 	state.Note = types.StringValue(secret.Note)
-	state.ProjectID = types.StringValue(*secret.ProjectID)
+	state.ProjectID = projectIDState(secret.ProjectID)
 	state.OrganizationID = types.StringValue(secret.OrganizationID)
 	state.CreationDate = types.StringValue(secret.CreationDate.String())
 	state.RevisionDate = types.StringValue(secret.RevisionDate.String())
@@ -349,6 +349,13 @@ func (s *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 	secret, err := s.bitwardenClient.Secrets().Get(state.ID.ValueString())
 	if err != nil {
+		if isNotFoundError(err) {
+			tflog.Warn(ctx, "Secret not found or no longer accessible, removing it from state", map[string]interface{}{
+				"id": state.ID.ValueString(),
+			})
+			resp.State.RemoveResource(ctx)
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Unable to Read Secret with id: "+state.ID.ValueString(),
 			err.Error(),
@@ -359,7 +366,7 @@ func (s *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	state.Key = types.StringValue(secret.Key)
 	state.Value = types.StringValue(secret.Value)
 	state.Note = types.StringValue(secret.Note)
-	state.ProjectID = types.StringValue(*secret.ProjectID)
+	state.ProjectID = projectIDState(secret.ProjectID)
 	state.OrganizationID = types.StringValue(secret.OrganizationID)
 	state.CreationDate = types.StringValue(secret.CreationDate.String())
 	state.RevisionDate = types.StringValue(secret.RevisionDate.String())
@@ -431,7 +438,7 @@ func (s *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 		value,
 		note,
 		state.OrganizationID.ValueString(),
-		[]string{projectID},
+		projectIDsArgument(projectID),
 	)
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -444,7 +451,7 @@ func (s *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 	state.Key = types.StringValue(secret.Key)
 	state.Value = types.StringValue(secret.Value)
 	state.Note = types.StringValue(secret.Note)
-	state.ProjectID = types.StringValue(*secret.ProjectID)
+	state.ProjectID = projectIDState(secret.ProjectID)
 	state.OrganizationID = types.StringValue(secret.OrganizationID)
 	state.CreationDate = types.StringValue(secret.CreationDate.String())
 	state.RevisionDate = types.StringValue(secret.RevisionDate.String())
@@ -485,9 +492,19 @@ func (s *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 
 	secretDeleteResponse, err := s.bitwardenClient.Secrets().Delete([]string{plan.ID.ValueString()})
 	if err != nil {
+		if isNotFoundError(err) {
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Unable to Delete Secret",
 			err.Error(),
+		)
+		return
+	}
+	if secretDeleteResponse == nil || len(secretDeleteResponse.Data) == 0 {
+		resp.Diagnostics.AddError(
+			"Error deleting Secret",
+			"The server returned an empty delete response.",
 		)
 		return
 	}
@@ -543,4 +560,19 @@ func newGeneratorConfig(plan *secretResourceModel, state *secretResourceModel) b
 		plan.Numbers.ValueBool() != state.Numbers.ValueBool() ||
 		plan.Special.ValueBool() != state.Special.ValueBool() ||
 		plan.Uppercase.ValueBool() != state.Uppercase.ValueBool()
+}
+
+// A secret is not required to belong to a project, and loses its project when that project is deleted.
+func projectIDState(projectID *string) types.String {
+	if projectID == nil || *projectID == "" {
+		return types.StringNull()
+	}
+	return types.StringValue(*projectID)
+}
+
+func projectIDsArgument(projectID string) []string {
+	if projectID == "" {
+		return nil
+	}
+	return []string{projectID}
 }
