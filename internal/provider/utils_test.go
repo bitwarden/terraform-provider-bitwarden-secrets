@@ -2,7 +2,10 @@ package provider
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+
+	sdk "github.com/bitwarden/sdk-go/v2"
 )
 
 func TestIsNotFoundError(t *testing.T) {
@@ -10,13 +13,12 @@ func TestIsNotFoundError(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"nil":             {nil, false},
-		"sdk 404":         {errFakeNotFound, true},
-		"sdk 404 no body": {errors.New("API error: error in response: status code 404 Not Found: "), true},
-		"sdk 400":         {errors.New("API error: error in response: status code 400 Bad Request: {}"), false},
-		"sdk 500":         {errors.New("API error: error in response: status code 500 Internal Server Error: 404"), false},
-		"4040 is not 404": {errors.New("status code 4040"), false},
-		"unrelated":       {errors.New("API error: unknown"), false},
+		"nil":                {nil, false},
+		"sdk not found":      {errFakeNotFound, true},
+		"wrapped not found":  {fmt.Errorf("reading: %w", errFakeNotFound), true},
+		"sdk error, no code": {&sdk.APIError{Message: "status code 404 Not Found"}, false},
+		"404 text, untyped":  {errors.New("API error: error in response: status code 404 Not Found: "), false},
+		"unrelated":          {errors.New("API error: unknown"), false},
 	}
 
 	for name, tc := range cases {

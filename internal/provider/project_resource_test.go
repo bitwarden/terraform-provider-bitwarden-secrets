@@ -28,6 +28,7 @@ func buildProjectResourceConfig(name string) string {
 }
 
 func TestAccResourceProjectExpectErrorOnMissingName(t *testing.T) {
+	testAccPreCheck(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -41,6 +42,7 @@ func TestAccResourceProjectExpectErrorOnMissingName(t *testing.T) {
 }
 
 func TestAccResourceProjectExpectErrorOnInvalidName(t *testing.T) {
+	testAccPreCheck(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -57,6 +59,7 @@ func TestAccResourceProjectExpectErrorOnInvalidName(t *testing.T) {
 }
 
 func TestAccResourceProjectCreateUpdateImport(t *testing.T) {
+	testAccPreCheck(t)
 	projectName := "Test-Project-" + generateRandomString()
 	updatedProjectName := "Test-Project-" + generateRandomString()
 
@@ -136,6 +139,7 @@ func TestAccResourceProjectCreateUpdateImport(t *testing.T) {
 }
 
 func TestAccResourceProjectRecreatedWhenDeletedOutsideTerraform(t *testing.T) {
+	testAccPreCheck(t)
 	projectName := "Test-Project-" + generateRandomString()
 
 	bitwardenClient, _, err := newBitwardenClient()

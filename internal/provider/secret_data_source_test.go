@@ -18,6 +18,7 @@ const (
 )
 
 func TestAccDatasourceSecretExpectErrorOnMissingSecretId(t *testing.T) {
+	testAccPreCheck(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -31,6 +32,7 @@ func TestAccDatasourceSecretExpectErrorOnMissingSecretId(t *testing.T) {
 }
 
 func TestAccDatasourceSecretExpectErrorOnInvalidSecretId(t *testing.T) {
+	testAccPreCheck(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -53,6 +55,7 @@ func TestAccDatasourceSecretExpectErrorOnInvalidSecretId(t *testing.T) {
 }
 
 func TestAccDatasourceSecretVerifySecretData(t *testing.T) {
+	testAccPreCheck(t)
 	var secretId, projectId string
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()

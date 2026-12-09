@@ -6,8 +6,17 @@ The purpose of this Terraform Provider is to streamline the process of using Bit
 
 ## Requirements
 
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.5
-- [Go](https://golang.org/doc/install) >= 1.23.0
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.10 or [OpenTofu](https://opentofu.org/docs/intro/install/) >= 1.11, for ephemeral resources. Configurations without ephemeral resources still work with Terraform 1.5+.
+- [Go](https://golang.org/doc/install) >= 1.25.8
+
+## Signing in
+
+The provider signs in in one of two ways:
+
+- **Machine account:** set `access_token` (or `BW_ACCESS_TOKEN`). This reads and manages secrets and projects the machine account can access.
+- **Organization member:** add a `member_sign_in` block with a personal API key and one unlock option. This also manages machine accounts, their access tokens and access policies. See the [provider documentation](./docs/index.md#member-sign-in).
+
+`api_url` and `identity_url` must be `https://` URLs. The SDK only connects over HTTPS, so sign-in fails against an `http://` endpoint.
 
 ## Developing the provider
 
@@ -68,7 +77,7 @@ The usage documentation of the provider can be found inside the [`/docs`](./docs
 This documentation is partly generated automatically from the source code and partly written by hand.
 It uses the [`tfplugindocs`](https://github.com/hashicorp/terraform-plugin-docs) and Hashicorp's official guides on how to write good [provider documentation](https://developer.hashicorp.com/terraform/registry/providers/docs).
 
-To generate or update documentation, run `go generate`.
+To generate or update documentation, run `go generate`. The page layouts live in [`/templates`](./templates), one per object type (`resources`, `data-sources`, `ephemeral-resources`) plus `index.md.tmpl` for the provider page. Edit the templates or the schema descriptions in the code, never the generated files in `/docs`.
 
 ```
 // Run "go generate" to format example terraform files and generate the docs for the registry/website
@@ -114,6 +123,21 @@ BW_STATE_FILE=".bw-state-test"
 ```
 
 *Important:* The second file `.env.local.no.access` needs to be configured with an access token belonging to a machine account with no project access.
+
+The member sign-in acceptance tests also need a third file, `.env.local.member`. They are skipped when it is missing:
+
+```text
+BW_API_URL="https://your-api-test-endpoint.example.com"
+BW_IDENTITY_API_URL="https://your-identity-test-endpoint.example.com"
+BW_ORGANIZATION_ID="< organization id >"
+BW_CLIENT_ID="user.< personal API key client id >"
+BW_CLIENT_SECRET="< personal API key client secret >"
+BW_MASTER_PASSWORD="< master password of that member >"
+BW_TEST_GRANTEE_ORGANIZATION_USER_ID="< organization user id of a different member >"
+```
+
+The member needs Secrets Manager access in the organization and permission to create projects and machine accounts. The machine account access token test needs Terraform 1.10+ or OpenTofu 1.11+.
+All acceptance tests are skipped unless `TF_ACC` is set, so `go test ./...` runs only the unit tests.
 The file [`test_utils.go`](./internal/provider/test_utils.go) uses this file to create the necessary provider configuration.
 
 *Note:* Acceptance tests create real resources, and often cost money to run.
