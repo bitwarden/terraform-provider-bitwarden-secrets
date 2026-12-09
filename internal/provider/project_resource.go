@@ -65,7 +65,7 @@ func NewProjectResource() resource.Resource {
 
 // projectResource defines the resource implementation.
 type projectResource struct {
-	bitwardenClient sdk.BitwardenClientInterface
+	bitwardenClient smClient
 	organizationId  string
 }
 
