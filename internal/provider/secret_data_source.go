@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/bitwarden/sdk-go/v2"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -26,7 +25,7 @@ func NewSecretDataSource() datasource.DataSource {
 
 // secretDataSource defines the data source implementation.
 type secretDataSource struct {
-	bitwardenClient sdk.BitwardenClientInterface
+	bitwardenClient smClient
 	organizationId  string
 }
 
@@ -109,7 +108,7 @@ func (s *secretDataSource) Configure(ctx context.Context, req datasource.Configu
 	if !ok {
 		resp.Diagnostics.AddError(
 			"Unexpected Data Source Configure Type",
-			fmt.Sprintf("Expected sdk.BitwardenClient, got: %T. Please report this issue to the provider developers.", req.ProviderData),
+			fmt.Sprintf("Expected BitwardenSecretsManagerProviderDataStruct, got: %T. Please report this issue to the provider developers.", req.ProviderData),
 		)
 
 		return
@@ -170,7 +169,7 @@ func (s *secretDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	state.Key = types.StringValue(secret.Key)
 	state.Value = types.StringValue(secret.Value)
 	state.Note = types.StringValue(secret.Note)
-	state.ProjectID = types.StringValue(*secret.ProjectID)
+	state.ProjectID = projectIDState(secret.ProjectID)
 	state.OrganizationID = types.StringValue(secret.OrganizationID)
 	state.CreationDate = types.StringValue(secret.CreationDate.String())
 	state.RevisionDate = types.StringValue(secret.RevisionDate.String())

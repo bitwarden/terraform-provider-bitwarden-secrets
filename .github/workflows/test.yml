@@ -45,6 +45,25 @@ jobs:
             version: '1.8.*'
           - tool: opentofu
             version: '1.9.*'
+        # Ephemeral resources need Terraform 1.10+ or OpenTofu 1.11+; their tests skip on older
+        # versions, which still cover configurations without them.
+        include:
+          - tool: terraform
+            version: '1.10.*'
+          - tool: terraform
+            version: '1.11.*'
+          - tool: terraform
+            version: '1.12.*'
+          - tool: terraform
+            version: '1.13.*'
+          - tool: terraform
+            version: '1.14.*'
+          - tool: opentofu
+            version: '1.11'
+          - tool: opentofu
+            version: '1.12'
+          - tool: opentofu
+            version: '1.13'
 
     steps:
 
@@ -91,7 +110,7 @@ jobs:
         uses: bitwarden/gh-actions/get-keyvault-secrets@main
         with:
           keyvault: gh-tf-provider-bw-secret
-          secrets: "BW-API-URL,BW-IDENTITY-API-URL,BW-ORGANIZATION-ID-NO-ACCESS,BW-ACCESS-TOKEN,BW-ACCESS-TOKEN-NO-ACCESS"
+          secrets: "BW-API-URL,BW-IDENTITY-API-URL,BW-ORGANIZATION-ID-NO-ACCESS,BW-ACCESS-TOKEN,BW-ACCESS-TOKEN-NO-ACCESS,BW-MEMBER-CLIENT-ID,BW-MEMBER-CLIENT-SECRET,BW-MEMBER-MASTER-PASSWORD,BW-TEST-GRANTEE-ORGANIZATION-USER-ID"
 
       - name: Log out from Azure
         uses: bitwarden/gh-actions/azure-logout@main
@@ -103,6 +122,10 @@ jobs:
           BW_ORGANIZATION_ID: ${{ steps.get-kv-secrets.outputs.BW-ORGANIZATION-ID-NO-ACCESS }}
           BW_ACCESS_TOKEN: ${{ steps.get-kv-secrets.outputs.BW-ACCESS-TOKEN }}
           BW_ACCESS_TOKEN_NO_ACCESS: ${{ steps.get-kv-secrets.outputs.BW-ACCESS-TOKEN-NO-ACCESS }}
+          BW_CLIENT_ID: ${{ steps.get-kv-secrets.outputs.BW-MEMBER-CLIENT-ID }}
+          BW_CLIENT_SECRET: ${{ steps.get-kv-secrets.outputs.BW-MEMBER-CLIENT-SECRET }}
+          BW_MASTER_PASSWORD: ${{ steps.get-kv-secrets.outputs.BW-MEMBER-MASTER-PASSWORD }}
+          BW_TEST_GRANTEE_ORGANIZATION_USER_ID: ${{ steps.get-kv-secrets.outputs.BW-TEST-GRANTEE-ORGANIZATION-USER-ID }}
         run: |
           {
             printf 'BW_API_URL="%s"\n' "$BW_API_URL"
@@ -119,6 +142,16 @@ jobs:
             printf 'BW_ACCESS_TOKEN="%s"\n' "$BW_ACCESS_TOKEN_NO_ACCESS"
             printf 'BW_STATE_FILE=".bw-state-qa-no-access"\n'
           } >> .env.local.no.access
+
+          {
+            printf 'BW_API_URL="%s"\n' "$BW_API_URL"
+            printf 'BW_IDENTITY_API_URL="%s"\n' "$BW_IDENTITY_API_URL"
+            printf 'BW_ORGANIZATION_ID="%s"\n' "$BW_ORGANIZATION_ID"
+            printf 'BW_CLIENT_ID="%s"\n' "$BW_CLIENT_ID"
+            printf 'BW_CLIENT_SECRET="%s"\n' "$BW_CLIENT_SECRET"
+            printf 'BW_MASTER_PASSWORD="%s"\n' "$BW_MASTER_PASSWORD"
+            printf 'BW_TEST_GRANTEE_ORGANIZATION_USER_ID="%s"\n' "$BW_TEST_GRANTEE_ORGANIZATION_USER_ID"
+          } >> .env.local.member
 
       - name: Run acceptance tests
         run: |
