@@ -65,8 +65,9 @@ func accessPolicyResourceFactory(d accessPolicyDescriptor) func() resource.Resou
 }
 
 type accessPolicyResource struct {
-	desc   accessPolicyDescriptor
-	client smClient
+	desc           accessPolicyDescriptor
+	client         smClient
+	organizationID string
 }
 
 type accessPolicyGrant struct {
@@ -138,6 +139,7 @@ func (r *accessPolicyResource) Configure(_ context.Context, req resource.Configu
 		return
 	}
 	r.client = data.bitwardenClient
+	r.organizationID = data.organizationId
 }
 
 func (r *accessPolicyResource) readGrant(ctx context.Context, getAttr func(context.Context, path.Path, any) diag.Diagnostics) (accessPolicyGrant, diag.Diagnostics) {
@@ -209,8 +211,15 @@ func (r *accessPolicyResource) Read(ctx context.Context, req resource.ReadReques
 	policies, err := r.getPolicies(g.targetID)
 	if err != nil {
 		if isNotFoundError(err) {
-			resp.State.RemoveResource(ctx)
-			return
+			gone, verifyErr := r.targetGone(g.targetID)
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Error reading access policies", r.errorDetail(g, verifyErr))
+				return
+			}
+			if gone {
+				resp.State.RemoveResource(ctx)
+				return
+			}
 		}
 		resp.Diagnostics.AddError("Error reading access policies", r.errorDetail(g, err))
 		return
@@ -321,6 +330,41 @@ func (r *accessPolicyResource) put(g accessPolicyGrant, policies *sdk.AccessPoli
 		}
 	}
 	return true
+}
+
+func (r *accessPolicyResource) targetGone(targetID string) (bool, error) {
+	return confirmGone(r.desc.targetLabel, targetID, func() ([]string, error) {
+		var ids []string
+		switch r.desc.targetType {
+		case accessPolicyTargetProject:
+			list, err := r.client.Projects().List(r.organizationID)
+			if err != nil || list == nil {
+				return nil, err
+			}
+			for _, v := range list.Data {
+				ids = append(ids, v.ID)
+			}
+		case accessPolicyTargetSecret:
+			list, err := r.client.Secrets().List(r.organizationID)
+			if err != nil || list == nil {
+				return nil, err
+			}
+			for _, v := range list.Data {
+				ids = append(ids, v.ID)
+			}
+		case accessPolicyTargetMachineAccount:
+			list, err := r.client.MachineAccounts().List(r.organizationID)
+			if err != nil || list == nil {
+				return nil, err
+			}
+			for _, v := range list.Data {
+				ids = append(ids, v.ID)
+			}
+		default:
+			return nil, fmt.Errorf("unknown target type %q", r.desc.targetType)
+		}
+		return ids, nil
+	})
 }
 
 func (r *accessPolicyResource) getPolicies(targetID string) (*sdk.AccessPolicies, error) {

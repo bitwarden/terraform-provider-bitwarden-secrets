@@ -12,6 +12,7 @@ type fakeMachineAccounts struct {
 	accounts map[string]sdk.MachineAccountResponse
 	nextID   int
 	calls    []string
+	listErr  error
 }
 
 var _ sdk.MachineAccountsInterface = (*fakeMachineAccounts)(nil)
@@ -41,6 +42,9 @@ func (f *fakeMachineAccounts) Get(id string) (*sdk.MachineAccountResponse, error
 }
 
 func (f *fakeMachineAccounts) List(organizationID string) (*sdk.MachineAccountsResponse, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	resp := &sdk.MachineAccountsResponse{}
 	for _, account := range f.accounts {
 		if strings.EqualFold(account.OrganizationID, organizationID) {
@@ -81,6 +85,8 @@ type fakeAccessToken struct {
 type fakeAccessTokens struct {
 	tokens map[string]*fakeAccessToken
 	nextID int
+	// revokeIgnored makes Revoke succeed without removing anything, like a server that skips tokens it will not delete.
+	revokeIgnored bool
 }
 
 var _ sdk.AccessTokensInterface = (*fakeAccessTokens)(nil)
@@ -96,8 +102,14 @@ func (f *fakeAccessTokens) Create(organizationID, machineAccountID, name string,
 	return &sdk.AccessTokenCreateResponse{ID: id, AccessToken: "0." + id + ".fake-secret:fake-key"}, nil
 }
 
-func (f *fakeAccessTokens) List(string, string) (*sdk.AccessTokensResponse, error) {
-	return &sdk.AccessTokensResponse{}, nil
+func (f *fakeAccessTokens) List(_, machineAccountID string) (*sdk.AccessTokensResponse, error) {
+	response := &sdk.AccessTokensResponse{}
+	for id, token := range f.tokens {
+		if token.machineAccountID == machineAccountID && !token.revoked {
+			response.Data = append(response.Data, sdk.AccessTokenResponse{ID: id, Name: token.name})
+		}
+	}
+	return response, nil
 }
 
 func (f *fakeAccessTokens) Revoke(machineAccountID string, ids []string) error {
@@ -106,7 +118,7 @@ func (f *fakeAccessTokens) Revoke(machineAccountID string, ids []string) error {
 		if !ok || token.machineAccountID != machineAccountID {
 			return errFakeNotFound
 		}
-		token.revoked = true
+		token.revoked = !f.revokeIgnored
 	}
 	return nil
 }

@@ -438,7 +438,17 @@ func TestResolveProviderConfig(t *testing.T) {
 			name:    "no authentication",
 			model:   nullModel,
 			env:     withEnv(nil),
-			wantErr: "Missing Bitwarden Secrets Manager Access Token",
+			wantErr: "Missing Bitwarden Secrets Manager Access Token or member sign-in",
+		},
+		{
+			name: "member block without client id",
+			model: func() BitwardenSecretsManagerProviderModel {
+				m := nullModel()
+				m.MemberSignIn = nullMember()
+				return m
+			},
+			env:     withEnv(nil),
+			wantErr: "Missing member client_id",
 		},
 		{
 			name: "empty config access token",
@@ -641,6 +651,22 @@ func configureWithMock(t *testing.T, attrs map[string]tftypes.Value, memberOrgan
 		Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: tftypes.NewValue(objType, values)},
 	}, resp)
 	return client, resp
+}
+
+func TestConfigureUnknownValue(t *testing.T) {
+	for _, key := range []string{envAccessToken, envClientID, envClientSecret, envMasterPassword, envUseKeyConnector, envKeyConnectorURL,
+		envStateFile} {
+		t.Setenv(key, "")
+	}
+
+	_, resp := configureWithMock(t, map[string]tftypes.Value{
+		"api_url":      tftypes.NewValue(tftypes.String, "http://localhost:4000"),
+		"identity_url": tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+		"access_token": tftypes.NewValue(tftypes.String, "token"),
+	})
+	if !diagsContain(resp.Diagnostics.Errors(), "Unknown Bitwarden Secrets Manager provider configuration value") {
+		t.Fatalf("expected unknown value error, got %v", resp.Diagnostics)
+	}
 }
 
 func TestConfigureMemberSignIn(t *testing.T) {

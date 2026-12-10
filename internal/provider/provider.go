@@ -70,19 +70,19 @@ func (p *BitwardenSecretsManagerProvider) Schema(_ context.Context, _ provider.S
 			"api_url": schema.StringAttribute{
 				Description: "URI for the Bitwarden Secrets Manager API endpoint. " +
 					"This configuration value is optional because it can also be provided via BW_API_URL environment variable. " +
-					"However, it **must be provided** in one of these two ways.",
+					"However, it **must be provided** in one of these two ways. Must be an https:// URL.",
 				MarkdownDescription: "URI for the **Bitwarden Secrets Manager** `API` endpoint. " +
 					"This configuration value is _**optional**_ because it can also be provided via `BW_API_URL` environment variable.  " +
-					"However, it **must be provided** in one of these two ways.",
+					"However, it **must be provided** in one of these two ways. Must be an `https://` URL.",
 				Optional: true,
 			},
 			"identity_url": schema.StringAttribute{
 				Description: "URI for the Bitwarden Secrets Manager IDENTITY endpoint. " +
 					"This configuration value is optional because it can also be provided via BW_IDENTITY_API_URL environment variable. " +
-					"However, it **must be provided** in one of these two ways.",
+					"However, it **must be provided** in one of these two ways. Must be an https:// URL.",
 				MarkdownDescription: "URI for the **Bitwarden Secrets Manager** `IDENTITY` endpoint. " +
 					"This configuration value is _**optional**_ because it can also be provided via `BW_IDENTITY_API_URL` environment variable. " +
-					"However, it **must be provided** in one of these two ways.",
+					"However, it **must be provided** in one of these two ways. Must be an `https://` URL.",
 				Optional: true,
 			},
 			"access_token": schema.StringAttribute{
@@ -167,7 +167,7 @@ func (p *BitwardenSecretsManagerProvider) Configure(ctx context.Context, req pro
 		resp.Diagnostics.AddAttributeError(
 			p,
 			"Unknown Bitwarden Secrets Manager provider configuration value",
-			"The provider cannot create the Bitwarden Secrets Manager client because this value is unknown. "+
+			"The provider cannot create the Bitwarden Secrets Manager client because the value of "+p.String()+" is unknown. "+
 				"Either target apply the source of the value first, set the value statically in the configuration, or use the matching environment variable.",
 		)
 	}
@@ -195,13 +195,16 @@ func (p *BitwardenSecretsManagerProvider) Configure(ctx context.Context, req pro
 
 	tflog.Debug(ctx, "Creating and authenticating Bitwarden Secrets Manager Client")
 
-	bitwardenClient, memberOrganizationIds, err := newAuthenticatedClient(ctx, cfg)
+	bitwardenClient, memberOrganizationIds, err := authenticate(ctx, cfg)
 	if err != nil {
+		detail := "Bitwarden Secrets Manager Client Error: " + err.Error()
+		if hint := signInHint(err, cfg); hint != "" {
+			detail += "\n\n" + hint
+		}
 		resp.Diagnostics.AddError(
 			"Unable to Authenticate Bitwarden Secrets Manager Client",
 			"An unexpected error occurred when authenticating the Bitwarden Secrets Manager Client against the configured endpoint. "+
-				"If the error is not clear, please contact the provider developers.\n\n"+
-				"Bitwarden Secrets Manager Client Error: "+err.Error(),
+				"If the error is not clear, please contact the provider developers.\n\n"+detail,
 		)
 		return
 	}

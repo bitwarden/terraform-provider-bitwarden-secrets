@@ -141,6 +141,31 @@ func TestMachineAccountAccessTokenOpenAndRevokeOnClose(t *testing.T) {
 	}
 }
 
+func TestMachineAccountAccessTokenWarnsWhenRevokeIsIgnored(t *testing.T) {
+	server, tokens, typ := accessTokenServer(t)
+	tokens.revokeIgnored = true
+
+	resp := openAccessToken(t, server, typ, map[string]tftypes.Value{
+		"machine_account_id": tftypes.NewValue(tftypes.String, testMachineAccount),
+		"name":               tftypes.NewValue(tftypes.String, "ci"),
+	})
+	if len(resp.Diagnostics) > 0 {
+		t.Fatalf("open: %v", resp.Diagnostics[0])
+	}
+
+	closeResp, err := server.CloseEphemeralResource(context.Background(), &tfprotov6.CloseEphemeralResourceRequest{
+		TypeName: accessTokenTypeName,
+		Private:  resp.Private,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(closeResp.Diagnostics) != 1 || closeResp.Diagnostics[0].Severity != tfprotov6.DiagnosticSeverityWarning ||
+		!strings.Contains(closeResp.Diagnostics[0].Summary, "Not Revoked") {
+		t.Fatalf("expected one not-revoked warning, got %v", closeResp.Diagnostics)
+	}
+}
+
 func TestMachineAccountAccessTokenKeptWhenRevokeOnCloseFalse(t *testing.T) {
 	server, tokens, typ := accessTokenServer(t)
 

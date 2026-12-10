@@ -42,10 +42,16 @@ func stringUUIDValidate() stringUUIDValidator {
 	return stringUUIDValidator{}
 }
 
-// The server also answers 404 when the caller has lost access, which Terraform should treat the
-// same as a deletion.
+// The released SDK does not type every 404 and reports it as text, either as
+// "Received error message from server: [404 Not Found] ..." or "status code 404 Not Found",
+// so both forms are matched. The server also answers 404 for a disabled organization, a member
+// without Secrets Manager access and an api_url that points at Identity, so a 404 alone does not
+// prove the object is gone: use confirmGone before dropping anything from state.
 func isNotFoundError(err error) bool {
-	return errors.Is(err, sdk.ErrNotFound)
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, sdk.ErrNotFound) || strings.Contains(err.Error(), "404 Not Found")
 }
 
 // confirmGone is called after a 404 on an object. It trusts the 404 only when the
