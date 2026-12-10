@@ -13,6 +13,8 @@ type fakeMachineAccounts struct {
 	nextID   int
 	calls    []string
 	listErr  error
+	// deleteResponse replaces the per-item response when set.
+	deleteResponse *sdk.MachineAccountsDeleteResponse
 }
 
 var _ sdk.MachineAccountsInterface = (*fakeMachineAccounts)(nil)
@@ -66,14 +68,19 @@ func (f *fakeMachineAccounts) Update(id, organizationID, name string) (*sdk.Mach
 }
 
 func (f *fakeMachineAccounts) Delete(ids []string) (*sdk.MachineAccountsDeleteResponse, error) {
+	response := &sdk.MachineAccountsDeleteResponse{}
 	for _, id := range ids {
 		if _, ok := f.accounts[id]; !ok {
 			return nil, errFakeNotFound
 		}
 		delete(f.accounts, id)
 		f.calls = append(f.calls, "delete:"+id)
+		response.Data = append(response.Data, sdk.MachineAccountDeleteResponse{ID: id})
 	}
-	return &sdk.MachineAccountsDeleteResponse{}, nil
+	if f.deleteResponse != nil {
+		return f.deleteResponse, nil
+	}
+	return response, nil
 }
 
 type fakeAccessToken struct {

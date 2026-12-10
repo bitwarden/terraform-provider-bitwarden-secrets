@@ -10,6 +10,8 @@ description: |-
 
 {{ .Description }}
 
+~> `Close` doesn't run when a run fails or is interrupted, so with the default `revoke_on_close = true` a token can still be left unrevoked. Set `expire_at` on every token, whatever the value of `revoke_on_close`.
+
 ## Example usage
 {{ $example := .ExampleFile }}
 {{tffile $example }}

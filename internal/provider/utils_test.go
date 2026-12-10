@@ -1,11 +1,14 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 
 	sdk "github.com/bitwarden/sdk-go/v2"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 func TestIsNotFoundError(t *testing.T) {
@@ -32,5 +35,24 @@ func TestIsNotFoundError(t *testing.T) {
 				t.Errorf("isNotFoundError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStringUUIDValidateAcceptsOnlyHyphenatedForm(t *testing.T) {
+	cases := map[string]bool{
+		"123e4567-e89b-12d3-a456-426614174000":          true,
+		"123E4567-E89B-12D3-A456-426614174000":          true,
+		"{123e4567-e89b-12d3-a456-426614174000}":        false,
+		"urn:uuid:123e4567-e89b-12d3-a456-426614174000": false,
+		"123e4567e89b12d3a456426614174000":              false,
+		"not-a-uuid":                                    false,
+		"":                                              false,
+	}
+	for in, ok := range cases {
+		resp := &validator.StringResponse{}
+		stringUUIDValidate().ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(in)}, resp)
+		if resp.Diagnostics.HasError() == ok {
+			t.Errorf("%q: valid=%v, diagnostics error=%v", in, ok, resp.Diagnostics.HasError())
+		}
 	}
 }

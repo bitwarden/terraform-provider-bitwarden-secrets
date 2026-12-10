@@ -108,7 +108,7 @@ EOF
 - `min_number` (Number) Ignored if value is provided explicitly or secret is updated dynamically in Bitwarden Secrets Manager. Configures the minimum number of numbers in the generated secret. When set, the value must be between 1 and 9. This value is ignored if `numbers` is false.
 - `min_special` (Number) Ignored if value is provided explicitly or secret is updated dynamically in Bitwarden Secrets Manager. Configures the minimum number of special characters in the generated secret. When set, the value must be between 1 and 9. This value is ignored if `special` is false.
 - `min_uppercase` (Number) Ignored if value is provided explicitly or secret is updated dynamically in Bitwarden Secrets Manager. Configures the minimum number of uppercase characters in the generated secret. When set, the value must be between 1 and 9. This value is ignored if `uppercase` is false.
-- `note` (String) String representation of the `note` of the secret inside Bitwarden Secrets Manager. Must not start or end with whitespace.
+- `note` (String) String representation of the `note` of the secret inside Bitwarden Secrets Manager.
 - `numbers` (Boolean) Ignored if value is provided explicitly or secret is updated dynamically in Bitwarden Secrets Manager. Configures the secret generator to include numbers `(0-9)`. The provided default is true.
 - `project_id` (String) String representation of the `ID` of the project to which the secret belongs. If the used machine account has no read access to this project, access will not be granted.
 - `special` (Boolean) Ignored if value is provided explicitly or secret is updated dynamically in Bitwarden Secrets Manager. Configures the secret generator to include special characters: `!` `@` `#` `$` `%` `^` `&` `*`.
@@ -130,3 +130,5 @@ Import is supported using the following syntax:
 # A secret can be imported by specifying its UUID.
 terraform import bitwarden-secrets_secret.example 00000000-0000-0000-0000-000000000000
 ```
+
+Imports use the provider's `organization_id`. Changing it later doesn't move imported objects: they are looked up in the new organization and replaced.

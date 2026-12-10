@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -327,8 +329,8 @@ func envFrom(vars map[string]string) func(string) string {
 
 func TestResolveProviderConfig(t *testing.T) {
 	base := map[string]string{
-		envAPIURL:         "http://localhost:4000",
-		envIdentityURL:    "http://localhost:33656",
+		envAPIURL:         "https://localhost:4000",
+		envIdentityURL:    "https://localhost:33656",
 		envOrganizationID: validProjectUUID,
 	}
 	withEnv := func(extra map[string]string) map[string]string {
@@ -558,6 +560,24 @@ func TestResolveProviderConfig(t *testing.T) {
 			wantErr: "Invalid member client_id",
 		},
 		{
+			name:    "http api_url is refused",
+			model:   nullModel,
+			env:     withEnv(map[string]string{envAccessToken: "token", envAPIURL: "http://localhost:4000"}),
+			wantErr: "Invalid api_url",
+		},
+		{
+			name:    "http identity_url is refused",
+			model:   nullModel,
+			env:     withEnv(map[string]string{envAccessToken: "token", envIdentityURL: "http://localhost:4000"}),
+			wantErr: "Invalid identity_url",
+		},
+		{
+			name:    "access token in client id env",
+			model:   nullModel,
+			env:     withEnv(map[string]string{envClientID: "0.abc.def", envClientSecret: "secret", envMasterPassword: "pw"}),
+			wantErr: "Invalid member client_id",
+		},
+		{
 			name: "member block without client secret",
 			model: func() BitwardenSecretsManagerProviderModel {
 				m := nullModel()
@@ -660,7 +680,7 @@ func TestConfigureUnknownValue(t *testing.T) {
 	}
 
 	_, resp := configureWithMock(t, map[string]tftypes.Value{
-		"api_url":      tftypes.NewValue(tftypes.String, "http://localhost:4000"),
+		"api_url":      tftypes.NewValue(tftypes.String, "https://localhost:4000"),
 		"identity_url": tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
 		"access_token": tftypes.NewValue(tftypes.String, "token"),
 	})
@@ -687,8 +707,8 @@ func TestConfigureMemberSignIn(t *testing.T) {
 		"key_connector_url": tftypes.NewValue(tftypes.String, nil),
 	})
 	attrs := map[string]tftypes.Value{
-		"api_url":         tftypes.NewValue(tftypes.String, "http://localhost:4000"),
-		"identity_url":    tftypes.NewValue(tftypes.String, "http://localhost:33656"),
+		"api_url":         tftypes.NewValue(tftypes.String, "https://localhost:4000"),
+		"identity_url":    tftypes.NewValue(tftypes.String, "https://localhost:33656"),
 		"organization_id": tftypes.NewValue(tftypes.String, testMemberOrganizationID),
 		"member_sign_in":  member,
 	}
@@ -712,4 +732,78 @@ func TestConfigureMemberSignIn(t *testing.T) {
 			t.Fatalf("expected organization error, got %v", resp.Diagnostics)
 		}
 	})
+}
+
+func TestURLSchemeErrorNamesAttributeAndEnv(t *testing.T) {
+	var diags diag.Diagnostics
+	requireHTTPS(&diags, "identity_url", envIdentityURL, "http://user:pw@host/identity")
+	if len(diags) != 1 {
+		t.Fatalf("got %v", diags)
+	}
+	d := diags[0].Detail()
+	if !strings.Contains(d, "identity_url") || !strings.Contains(d, envIdentityURL) || !strings.Contains(d, "https://") {
+		t.Errorf("detail = %q", d)
+	}
+	if strings.Contains(d, "pw") || strings.Contains(d, "host") {
+		t.Errorf("detail echoes the URL: %q", d)
+	}
+}
+
+func TestInvalidClientIDDetail(t *testing.T) {
+	token := "0.11111111-2222-3333-4444-555555555555.secretpart:key"
+	d := invalidClientIDDetail(token)
+	if !strings.Contains(d, envAccessToken) || !strings.Contains(d, "access_token") {
+		t.Errorf("detail = %q", d)
+	}
+	if strings.Contains(d, "secretpart") || strings.Contains(d, token) {
+		t.Errorf("detail echoes the value: %q", d)
+	}
+	if strings.Contains(invalidClientIDDetail("organization.abc"), envAccessToken) {
+		t.Error("non-token value should not mention the access token")
+	}
+}
+
+func TestMemberClientIDValidator(t *testing.T) {
+	run := func(v types.String) validator.StringResponse {
+		var resp validator.StringResponse
+		memberClientIDValidator{}.ValidateString(context.Background(), validator.StringRequest{Path: path.Root("x"), ConfigValue: v}, &resp)
+		return resp
+	}
+	if run(types.StringValue("user.abc")).Diagnostics.HasError() || run(types.StringNull()).Diagnostics.HasError() {
+		t.Error("valid or null value rejected")
+	}
+	resp := run(types.StringValue("0.abc.secretpart:key"))
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("token accepted")
+	}
+	d := resp.Diagnostics[0].Detail()
+	if strings.Contains(d, "secretpart") || !strings.Contains(d, envAccessToken) {
+		t.Errorf("detail = %q", d)
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	got := redactURL("https://user:pw@api.example.com/api?token=abc#frag")
+	if got != "https://api.example.com/api" {
+		t.Errorf("got %q", got)
+	}
+	if got := redactURL("not a url"); strings.Contains(got, "not a url") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestUnlockConflictNamesEnvVars(t *testing.T) {
+	_, diags := resolveMemberSignIn(&memberSignInModel{
+		ClientID: types.StringValue("user.abc"), ClientSecret: types.StringValue("s"),
+		MasterPassword: types.StringNull(), UseKeyConnector: types.BoolNull(), KeyConnectorURL: types.StringNull(),
+	}, envFrom(map[string]string{envMasterPassword: "pw", envKeyConnectorURL: "https://kc.example.com"}))
+	if !diags.HasError() {
+		t.Fatal("expected conflict")
+	}
+	d := diags.Errors()[0].Detail()
+	for _, want := range []string{envMasterPassword, envKeyConnectorURL, "key_connector_url"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("detail %q misses %q", d, want)
+		}
+	}
 }

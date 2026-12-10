@@ -187,6 +187,12 @@ func (e *machineAccountAccessTokenEphemeralResource) Close(ctx context.Context, 
 	}
 
 	if err := e.bitwardenClient.AccessTokens().Revoke(private.MachineAccountID, []string{private.ID}); err != nil {
+		if isNotFoundError(err) {
+			resp.Diagnostics.AddWarning("Machine Account Access Token Not Found",
+				fmt.Sprintf("Access token %s for machine account %s could not be revoked because the server reported it as not found. "+
+					"It may already have been revoked or deleted.", private.ID, private.MachineAccountID))
+			return
+		}
 		resp.Diagnostics.AddError("Unable to Revoke Machine Account Access Token",
 			fmt.Sprintf("Access token %s for machine account %s was not revoked: %s", private.ID, private.MachineAccountID, err))
 		return

@@ -533,6 +533,11 @@ func (s *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 	)
 	if err != nil {
 		if isNotFoundError(err) {
+			_, verifyErr := s.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Update Secret", verifyErr.Error())
+				return
+			}
 			resp.Diagnostics.AddError(
 				"Unable to Update Secret",
 				"The secret could not be found or is no longer readable by this access token. "+
@@ -595,7 +600,14 @@ func (s *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	secretDeleteResponse, err := s.bitwardenClient.Secrets().Delete([]string{plan.ID.ValueString()})
 	if err != nil {
 		if isNotFoundError(err) {
-			return
+			gone, verifyErr := s.confirmGone(plan.ID.ValueString(), plan.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Delete Secret", verifyErr.Error())
+				return
+			}
+			if gone {
+				return
+			}
 		}
 		resp.Diagnostics.AddError(
 			"Unable to Delete Secret",

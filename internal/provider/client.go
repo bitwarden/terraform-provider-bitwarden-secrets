@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -60,6 +62,43 @@ type memberSignInModel struct {
 	MasterPassword  types.String `tfsdk:"master_password"`
 	UseKeyConnector types.Bool   `tfsdk:"use_key_connector"`
 	KeyConnectorURL types.String `tfsdk:"key_connector_url"`
+}
+
+var accessTokenShape = regexp.MustCompile(`^\d+\.`)
+
+// invalidClientIDDetail explains a client_id that is not a personal API key
+// client ID without echoing it, since it may be an access token.
+func invalidClientIDDetail(clientID string) string {
+	detail := "The client_id of a personal API key starts with \"" + memberClientIDPrefix + "\"."
+	if accessTokenShape.MatchString(clientID) {
+		detail += " The value looks like a machine account access token. Set it in " + envAccessToken + " or access_token instead."
+	}
+	return detail
+}
+
+// redactURL keeps scheme, host and path; userinfo, query and fragment can carry credentials.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<unparseable url>"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
+}
+
+func requireHTTPS(diags *diag.Diagnostics, attr, env, raw string) {
+	u, err := url.Parse(raw)
+	if err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" {
+		return
+	}
+	scheme := "none"
+	if err == nil && u.Scheme != "" {
+		scheme = u.Scheme
+	}
+	diags.AddAttributeError(
+		path.Root(attr),
+		"Invalid "+attr,
+		attr+" must be an https:// URL (the value has scheme "+scheme+"). Fix "+attr+" or the "+env+" environment variable.",
+	)
 }
 
 func (c authConfig) secrets() []string {
@@ -147,6 +186,9 @@ func resolveProviderConfig(config BitwardenSecretsManagerProviderModel, getenv f
 				"If either is already set, ensure the value is not empty.",
 		)
 	}
+	if cfg.APIURL != "" {
+		requireHTTPS(&diags, "api_url", envAPIURL, cfg.APIURL)
+	}
 	if cfg.IdentityURL == "" {
 		diags.AddAttributeError(
 			path.Root("identity_url"),
@@ -154,6 +196,9 @@ func resolveProviderConfig(config BitwardenSecretsManagerProviderModel, getenv f
 			"Set the identity_url value in the configuration or use the "+envIdentityURL+" environment variable. "+
 				"If either is already set, ensure the value is not empty.",
 		)
+	}
+	if cfg.IdentityURL != "" {
+		requireHTTPS(&diags, "identity_url", envIdentityURL, cfg.IdentityURL)
 	}
 	if organizationID == "" {
 		diags.AddAttributeError(
@@ -266,7 +311,7 @@ func resolveMemberSignIn(block *memberSignInModel, getenv func(string) string) (
 		diags.AddAttributeError(
 			blockPath.AtName("client_id"),
 			"Invalid member client_id",
-			"The client_id of a personal API key starts with \""+memberClientIDPrefix+"\".",
+			invalidClientIDDetail(m.ClientID),
 		)
 	}
 	if m.ClientSecret == "" {
@@ -290,7 +335,8 @@ func resolveMemberSignIn(block *memberSignInModel, getenv func(string) string) (
 		diags.AddAttributeError(
 			blockPath,
 			"Conflicting member unlock options",
-			"Set only one of master_password or use_key_connector (or key_connector_url). Currently set: "+
+			"Set only one of master_password ("+envMasterPassword+") or use_key_connector / key_connector_url ("+
+				envUseKeyConnector+", "+envKeyConnectorURL+"). Currently set: "+
 				strings.Join(unlockSources(block, getenv), ", ")+".",
 		)
 	}

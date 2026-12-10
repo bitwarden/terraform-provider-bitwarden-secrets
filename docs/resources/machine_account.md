@@ -10,6 +10,8 @@ description: |-
 
 Manages a machine account in Bitwarden Secrets Manager. Requires `member_sign_in` in the provider configuration. Use the `bitwarden-secrets_machine_account_access_token` ephemeral resource to issue access tokens; token values never land in state.
 
+~> Switching the provider's `organization_id` replaces machine accounts that don't set their own `organization_id`.
+
 ## Example usage
 
 ```terraform
@@ -42,3 +44,5 @@ Import is supported using the following syntax:
 # Import a machine account by its ID.
 terraform import bitwarden-secrets_machine_account.ci 3f7b2a9e-1c4d-4e8f-9a0b-5c6d7e8f9a0b
 ```
+
+Imports use the provider's `organization_id`. Changing it later doesn't move imported objects: they are looked up in the new organization and replaced.

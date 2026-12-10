@@ -28,7 +28,7 @@ resource "bitwarden-secrets_secret" "example" {
 
 ### Required
 
-- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 687 bytes long when UTF-8 encoded (the server limits the encrypted name) and must not start or end with whitespace.
+- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.
 
 ### Read-Only
 
@@ -45,3 +45,5 @@ Import is supported using the following syntax:
 # A project can be imported by specifying its UUID.
 terraform import bitwarden-secrets_project.example 00000000-0000-0000-0000-000000000000
 ```
+
+Imports use the provider's `organization_id`. Changing it later doesn't move imported objects: they are looked up in the new organization and replaced.

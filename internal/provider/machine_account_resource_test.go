@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	sdk "github.com/bitwarden/sdk-go/v2"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -172,6 +174,64 @@ func TestMachineAccountResourceImportUsesID(t *testing.T) {
 	resp.State.Get(ctx, &got)
 	if resp.Diagnostics.HasError() || got.ID.ValueString() != "00000000-0000-4000-8000-000000000009" {
 		t.Fatalf("import: %v %+v", resp.Diagnostics, got)
+	}
+}
+
+func TestMachineAccountResourceImportCanonicalizesID(t *testing.T) {
+	ctx := context.Background()
+	r, _, empty := newTestMachineAccountResource(t)
+	resp := resource.ImportStateResponse{State: tfsdk.State{Schema: empty.Schema,
+		Raw: tftypes.NewValue(empty.Schema.Type().TerraformType(ctx), nil)}}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: " 00000000-0000-4000-8000-00000000ABCD\n"}, &resp)
+	var got machineAccountResourceModel
+	resp.State.Get(ctx, &got)
+	if resp.Diagnostics.HasError() || got.ID.ValueString() != "00000000-0000-4000-8000-00000000abcd" {
+		t.Fatalf("import: %v %+v", resp.Diagnostics, got)
+	}
+}
+
+func TestMachineAccountResourceReadRejectsImportFromOtherOrganization(t *testing.T) {
+	ctx := context.Background()
+	r, fake, empty := newTestMachineAccountResource(t)
+	s := empty.Schema
+	const id = "00000000-0000-4000-8000-000000000001"
+	fake.accounts[id] = sdk.MachineAccountResponse{ID: id, OrganizationID: otherOrganizationID, Name: "foreign"}
+
+	imported := tfsdk.State{Schema: s, Raw: machineAccountValue(id, nil, nil)}
+	resp := resource.ReadResponse{State: imported}
+	r.Read(ctx, resource.ReadRequest{State: imported}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("importing an account from another organization must fail")
+	}
+
+	fake.accounts[id] = sdk.MachineAccountResponse{ID: id, OrganizationID: strings.ToUpper(testMemberOrganizationID), Name: "own"}
+	resp = resource.ReadResponse{State: imported}
+	r.Read(ctx, resource.ReadRequest{State: imported}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("import with a case-different organization must succeed: %v", resp.Diagnostics)
+	}
+}
+
+func TestMachineAccountResourceDeleteHandlesEmptyAndPerItemErrors(t *testing.T) {
+	ctx := context.Background()
+	const id = "00000000-0000-4000-8000-000000000001"
+	itemErr := "access denied"
+	cases := map[string]*sdk.MachineAccountsDeleteResponse{
+		"empty response": {Data: []sdk.MachineAccountDeleteResponse{}},
+		"item error":     {Data: []sdk.MachineAccountDeleteResponse{{ID: id, Error: &itemErr}}},
+	}
+	for name, response := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, fake, empty := newTestMachineAccountResource(t)
+			fake.accounts[id] = sdk.MachineAccountResponse{ID: id, OrganizationID: testMemberOrganizationID, Name: "ci"}
+			fake.deleteResponse = response
+			state := tfsdk.State{Schema: empty.Schema, Raw: machineAccountValue(id, testMemberOrganizationID, "ci")}
+			resp := resource.DeleteResponse{State: state}
+			r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
+			if !resp.Diagnostics.HasError() || resp.State.Raw.IsNull() {
+				t.Fatalf("delete must fail and keep state, errors=%v", resp.Diagnostics)
+			}
+		})
 	}
 }
 

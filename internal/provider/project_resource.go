@@ -334,7 +334,14 @@ func (p *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	projectDeleteResponse, err := p.bitwardenClient.Projects().Delete([]string{state.ID.ValueString()})
 	if err != nil {
 		if isNotFoundError(err) {
-			return
+			gone, verifyErr := p.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Delete Project with id: "+state.ID.ValueString(), verifyErr.Error())
+				return
+			}
+			if gone {
+				return
+			}
 		}
 		resp.Diagnostics.AddError(
 			"Unable to Delete Project with id: "+state.ID.ValueString(),

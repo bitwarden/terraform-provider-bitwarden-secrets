@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	sdk "github.com/bitwarden/sdk-go/v2"
-	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -105,13 +104,13 @@ func (r *accessPolicyResource) Schema(_ context.Context, _ resource.SchemaReques
 				MarkdownDescription: fmt.Sprintf("ID of the %s to grant access to. Changing it replaces the grant.", d.targetLabel),
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Validators:          []validator.String{stringUUIDValidate()},
+				Validators:          []validator.String{canonicalUUIDValidate()},
 			},
 			d.granteeAttr: schema.StringAttribute{
 				MarkdownDescription: fmt.Sprintf("ID of the %s receiving access. Changing it replaces the grant.", d.granteeLabel),
 				Required:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
-				Validators:          []validator.String{stringUUIDValidate()},
+				Validators:          []validator.String{canonicalUUIDValidate()},
 			},
 			"permission": schema.StringAttribute{
 				MarkdownDescription: permissionDescription,
@@ -285,7 +284,14 @@ func (r *accessPolicyResource) Delete(ctx context.Context, req resource.DeleteRe
 	policies, err := r.getPolicies(g.targetID)
 	if err != nil {
 		if isNotFoundError(err) {
-			return
+			gone, verifyErr := r.targetGone(g.targetID)
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Error reading access policies", r.errorDetail(g, verifyErr))
+				return
+			}
+			if gone {
+				return
+			}
 		}
 		resp.Diagnostics.AddError("Error reading access policies", r.errorDetail(g, err))
 		return
@@ -380,13 +386,15 @@ func (r *accessPolicyResource) errorDetail(g accessPolicyGrant, err error) strin
 }
 
 func (r *accessPolicyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	targetID, granteeID, ok := strings.Cut(req.ID, "/")
-	if !ok || uuid.Validate(targetID) != nil || uuid.Validate(granteeID) != nil {
+	rawTarget, rawGrantee, ok := strings.Cut(req.ID, "/")
+	targetID, targetErr := canonicalUUID(rawTarget)
+	granteeID, granteeErr := canonicalUUID(rawGrantee)
+	if !ok || targetErr != nil || granteeErr != nil {
 		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf(
 			"Expected <%s>/<%s> with both parts UUIDs, got %q.", r.desc.targetAttr, r.desc.granteeAttr, req.ID))
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), targetID+"/"+granteeID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.desc.targetAttr), targetID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(r.desc.granteeAttr), granteeID)...)
 }

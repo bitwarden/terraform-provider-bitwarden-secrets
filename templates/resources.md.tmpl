@@ -10,6 +10,11 @@ description: |-
 
 {{ .Description }}
 
+{{- if eq .Name "bitwarden-secrets_machine_account" }}
+
+~> Switching the provider's `organization_id` replaces machine accounts that don't set their own `organization_id`.
+{{- end }}
+
 ## Example usage
 {{ $example := .ExampleFile }}
 {{tffile $example }}
@@ -22,4 +27,6 @@ description: |-
 Import is supported using the following syntax:
 
 {{codefile "shell" .ImportFile }}
+
+Imports use the provider's `organization_id`. Changing it later doesn't move imported objects: they are looked up in the new organization and replaced.
 {{- end }}
