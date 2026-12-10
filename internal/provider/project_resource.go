@@ -62,7 +62,7 @@ func NewProjectResource() resource.Resource {
 }
 
 type projectResource struct {
-	bitwardenClient sdk.BitwardenClientInterface
+	bitwardenClient smClient
 	organizationId  string
 }
 

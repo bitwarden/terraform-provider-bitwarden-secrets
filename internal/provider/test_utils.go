@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/joho/godotenv"
 )
@@ -31,6 +32,7 @@ var (
 const (
 	charset           = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	envFileAccTests   = "../../.env.local.test"
+	envFileNoAccess   = "../../.env.local.no.access"
 	apiUrlKey         = "BW_API_URL"
 	identityUrlKey    = "BW_IDENTITY_API_URL"
 	accessTokenKey    = "BW_ACCESS_TOKEN"
@@ -45,6 +47,24 @@ func generateRandomString() string {
 	}
 
 	return string(b)
+}
+
+// testAccPreCheck skips the test unless TF_ACC is set and every env file it needs exists, so
+// `go test ./...` passes without a Bitwarden server. With no files given it checks the default
+// access-token env file.
+func testAccPreCheck(t *testing.T, envFiles ...string) {
+	t.Helper()
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
+	}
+	if len(envFiles) == 0 {
+		envFiles = []string{envFileAccTests}
+	}
+	for _, f := range envFiles {
+		if _, err := os.Stat(f); err != nil {
+			t.Skipf("acceptance test env file %s not found", f)
+		}
+	}
 }
 
 func resolveFilePath(filePath []string) string {
@@ -77,6 +97,19 @@ func readEnvFile(envFile string) (map[string]string, error) {
 		}
 	}
 
+	return envMap, nil
+}
+
+func readEnvFileKeys(envFile string, keys ...string) (map[string]string, error) {
+	envMap, err := godotenv.Read(envFile)
+	if err != nil {
+		return nil, fmt.Errorf("error loading %s file: %w", envFile, err)
+	}
+	for _, key := range keys {
+		if envMap[key] == "" {
+			return nil, fmt.Errorf("%s is missing or empty. Please verify .env file: %s", key, envFile)
+		}
+	}
 	return envMap, nil
 }
 
@@ -122,7 +155,12 @@ func unsetAllEnvVars() error {
 		identityUrlKey,
 		accessTokenKey,
 		organizationIDKey,
-		stateFileKey}
+		stateFileKey,
+		envClientID,
+		envClientSecret,
+		envMasterPassword,
+		envUseKeyConnector,
+		envKeyConnectorURL}
 
 	for _, key := range keys {
 		err := os.Unsetenv(key)

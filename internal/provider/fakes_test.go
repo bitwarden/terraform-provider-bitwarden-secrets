@@ -13,7 +13,7 @@ const (
 	fakeSecretID       = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
 )
 
-var errFakeNotFound = errors.New("API error: error in response: status code 404 Not Found: {\"message\":\"Resource not found.\"}")
+var errFakeNotFound error = &sdk.APIError{Message: "404 Not Found", Code: sdk.NotFound}
 
 type fakeBitwardenClient struct {
 	projects *fakeProjects
@@ -24,11 +24,14 @@ func newFakeBitwardenClient() *fakeBitwardenClient {
 	return &fakeBitwardenClient{projects: &fakeProjects{}, secrets: &fakeSecrets{}}
 }
 
-func (c *fakeBitwardenClient) AccessTokenLogin(string, *string) error { return nil }
-func (c *fakeBitwardenClient) Projects() sdk.ProjectsInterface        { return c.projects }
-func (c *fakeBitwardenClient) Secrets() sdk.SecretsInterface          { return c.secrets }
-func (c *fakeBitwardenClient) Generators() sdk.GeneratorsInterface    { return nil }
-func (c *fakeBitwardenClient) Close()                                 {}
+var _ smClient = (*fakeBitwardenClient)(nil)
+
+func (c *fakeBitwardenClient) Projects() sdk.ProjectsInterface               { return c.projects }
+func (c *fakeBitwardenClient) Secrets() sdk.SecretsInterface                 { return c.secrets }
+func (c *fakeBitwardenClient) Generators() sdk.GeneratorsInterface           { return nil }
+func (c *fakeBitwardenClient) MachineAccounts() sdk.MachineAccountsInterface { return nil }
+func (c *fakeBitwardenClient) AccessTokens() sdk.AccessTokensInterface       { return nil }
+func (c *fakeBitwardenClient) AccessPolicies() sdk.AccessPoliciesInterface   { return nil }
 
 type fakeProjects struct {
 	listResponse   *sdk.ProjectsResponse

@@ -87,7 +87,7 @@ func NewSecretResource() resource.Resource {
 
 // secretResource defines the data source implementation.
 type secretResource struct {
-	bitwardenClient sdk.BitwardenClientInterface
+	bitwardenClient smClient
 	organizationId  string
 }
 
@@ -280,7 +280,7 @@ func (s *secretResource) Configure(ctx context.Context, req resource.ConfigureRe
 	if !ok {
 		resp.Diagnostics.AddError(
 			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected sdk.BitwardenClient, got: %T. Please report this issue to the provider developers.", req.ProviderData),
+			fmt.Sprintf("Expected BitwardenSecretsManagerProviderDataStruct, got: %T. Please report this issue to the provider developers.", req.ProviderData),
 		)
 
 		return
@@ -651,7 +651,7 @@ func setImportedGeneratorDefaults(ctx context.Context, resp *resource.ImportStat
 	}
 }
 
-func createSecretValue(config *secretResourceModel, bitwardenClient sdk.BitwardenClientInterface) (string, error) {
+func createSecretValue(config *secretResourceModel, bitwardenClient smClient) (string, error) {
 	minLowercase := config.MinLowercase.ValueInt64()
 	minNumber := config.MinNumber.ValueInt64()
 	minSpecial := config.MinSpecial.ValueInt64()

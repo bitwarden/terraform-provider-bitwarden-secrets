@@ -2,7 +2,10 @@ package provider
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+
+	sdk "github.com/bitwarden/sdk-go/v2"
 )
 
 func TestIsNotFoundError(t *testing.T) {
@@ -10,13 +13,17 @@ func TestIsNotFoundError(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"nil":             {nil, false},
-		"sdk 404":         {errFakeNotFound, true},
-		"sdk 404 no body": {errors.New("API error: error in response: status code 404 Not Found: "), true},
-		"sdk 400":         {errors.New("API error: error in response: status code 400 Bad Request: {}"), false},
-		"sdk 500":         {errors.New("API error: error in response: status code 500 Internal Server Error: 404"), false},
-		"4040 is not 404": {errors.New("status code 4040"), false},
-		"unrelated":       {errors.New("API error: unknown"), false},
+		"nil":                         {nil, false},
+		"sdk not found":               {errFakeNotFound, true},
+		"wrapped not found":           {fmt.Errorf("reading: %w", errFakeNotFound), true},
+		"sdk error, no code":          {&sdk.APIError{Message: "status code 404 Not Found"}, true},
+		"404 text, untyped":           {errors.New("API error: error in response: status code 404 Not Found: "), true},
+		"released sdk 404":            {errors.New("API error: Received error message from server: [404 Not Found] {\"object\":\"error\",\"message\":\"Resource not found.\"}"), true},
+		"released sdk 404 empty body": {errors.New("API error: Received error message from server: [404 Not Found] "), true},
+		"released sdk 404 wrapped":    {fmt.Errorf("reading: %w", errors.New("API error: Received error message from server: [404 Not Found] {}")), true},
+		"bracketed, no prefix":        {errors.New("[404 Not Found]"), true},
+		"500":                         {errors.New("API error: Received error message from server: [500 Internal Server Error] {}"), false},
+		"unrelated":                   {errors.New("API error: unknown"), false},
 	}
 
 	for name, tc := range cases {

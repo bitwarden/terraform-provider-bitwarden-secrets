@@ -2,10 +2,11 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
+	sdk "github.com/bitwarden/sdk-go/v2"
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 )
@@ -41,13 +42,16 @@ func stringUUIDValidate() stringUUIDValidator {
 	return stringUUIDValidator{}
 }
 
-// The SDK only exposes API failures as formatted strings, e.g.
-// "API error: error in response: status code 404 Not Found: ...". The server also answers 404
-// when the caller has lost access, which Terraform should treat the same as a deletion.
-var notFoundErrorRegex = regexp.MustCompile(`\bstatus code 404\b`)
-
+// The released SDK does not type every 404 and reports it as text, either as
+// "Received error message from server: [404 Not Found] ..." or "status code 404 Not Found",
+// so both forms are matched. The server also answers 404 for a disabled organization, a member
+// without Secrets Manager access and an api_url that points at Identity, so a 404 alone does not
+// prove the object is gone: use confirmGone before dropping anything from state.
 func isNotFoundError(err error) bool {
-	return err != nil && notFoundErrorRegex.MatchString(err.Error())
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, sdk.ErrNotFound) || strings.Contains(err.Error(), "404 Not Found")
 }
 
 // confirmGone is called after a 404 on an object. It trusts the 404 only when the

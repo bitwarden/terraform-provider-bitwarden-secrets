@@ -25,6 +25,7 @@ import (
 //}
 
 func TestAccDatasourceProjectsListOneProject(t *testing.T) {
+	testAccPreCheck(t)
 	var projectId string
 	projectName := "Test-Project-" + generateRandomString()
 	bitwardenClient, organizationId, err := newBitwardenClient()
@@ -62,6 +63,7 @@ func TestAccDatasourceProjectsListOneProject(t *testing.T) {
 }
 
 func TestAccDatasourceProjectsListTwoProject(t *testing.T) {
+	testAccPreCheck(t)
 	var projectId1, projectId2 string
 	projectName1 := "Test-Project-" + generateRandomString()
 	projectName2 := "Test-Project-" + generateRandomString()

@@ -9,11 +9,12 @@ import (
 )
 
 func TestAccDatasourceListSecretsZeroSecretsMachineAccountWithNoAccess(t *testing.T) {
+	testAccPreCheck(t, envFileNoAccess)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: buildProviderConfigFromEnvFile(t, "../../.env.local.no.access") + `
+				Config: buildProviderConfigFromEnvFile(t, envFileNoAccess) + `
                        data "bitwarden-secrets_list_secrets" "test" {}`,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("data.bitwarden-secrets_list_secrets.test", "secrets.#", "0"),
@@ -24,6 +25,7 @@ func TestAccDatasourceListSecretsZeroSecretsMachineAccountWithNoAccess(t *testin
 }
 
 func TestAccDatasourceListSecretsOneSecret(t *testing.T) {
+	testAccPreCheck(t)
 	var secretId, projectId string
 	secretKey := "Test-Secret-" + generateRandomString()
 	projectName := "Test-Project-" + generateRandomString()
@@ -72,6 +74,7 @@ func TestAccDatasourceListSecretsOneSecret(t *testing.T) {
 }
 
 func TestAccDatasourceListSecretsTwoSecrets(t *testing.T) {
+	testAccPreCheck(t)
 	var secretId1, secretId2, projectId string
 	secretKey1 := "Test-Secret-" + generateRandomString()
 	secretKey2 := "Test-Secret-" + generateRandomString()

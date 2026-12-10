@@ -11,6 +11,7 @@ import (
 // Therefore, this test creates multiple projects and secrets and ensures that reading all of them utilizing multiple
 // data sources works as intended.
 func TestAccConcurrency(t *testing.T) {
+	testAccPreCheck(t)
 	bitwardenClient, organizationId, err := newBitwardenClient()
 
 	if err != nil {

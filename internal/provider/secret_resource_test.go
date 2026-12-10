@@ -20,6 +20,7 @@ import (
 )
 
 func TestAccResourceSecretExpectErrorOnMissingKey(t *testing.T) {
+	testAccPreCheck(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -35,6 +36,7 @@ func TestAccResourceSecretExpectErrorOnMissingKey(t *testing.T) {
 }
 
 func TestAccResourceSecretCreateSecretWithExplicitValue(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()
 	secretNote := generateRandomString()
@@ -83,6 +85,7 @@ func TestAccResourceSecretCreateSecretWithExplicitValue(t *testing.T) {
 }
 
 func TestAccResourceSecretCreateSecretWithDefaultGeneratorConfig(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretNote := generateRandomString()
 	projectName := "Test-Project-" + generateRandomString()
@@ -150,6 +153,7 @@ func TestAccResourceSecretCreateSecretWithDefaultGeneratorConfig(t *testing.T) {
 }
 
 func TestAccResourceSecretCreateSecretWithCustomGeneratorConfig(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretNote := generateRandomString()
 	projectName := "Test-Project-" + generateRandomString()
@@ -246,6 +250,7 @@ func TestAccResourceSecretCreateSecretWithCustomGeneratorConfig(t *testing.T) {
 }
 
 func TestAccResourceSecretCreateSecretWithInvalidGeneratorConfigExpectError(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretNote := generateRandomString()
 	projectName := "Test-Project-" + generateRandomString()
@@ -301,6 +306,7 @@ func TestAccResourceSecretCreateSecretWithInvalidGeneratorConfigExpectError(t *t
 }
 
 func TestAccResourceSecretUpdateSecretWithExplicitValue(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	updatedSecretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()
@@ -418,6 +424,7 @@ func TestAccResourceSecretUpdateSecretWithExplicitValue(t *testing.T) {
 }
 
 func TestAccResourceSecretDeleteSecretWithExplicitValue(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()
 	secretNote := generateRandomString()
@@ -497,6 +504,7 @@ func TestAccResourceSecretDeleteSecretWithExplicitValue(t *testing.T) {
 }
 
 func TestAccResourceSecretImportSecret(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()
 	secretNote := generateRandomString()
@@ -568,6 +576,7 @@ func TestAccResourceSecretImportSecret(t *testing.T) {
 // or manages the secret and its value was updated outside terraform. However, this feature only works
 // for secret resources were no explicit value is provided in the terraform configuration.
 func TestAccResourceSecretDynamicSecret(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	updatedSecretValue := generateRandomString()
 	secretNote := generateRandomString()
@@ -654,6 +663,7 @@ func TestAccResourceSecretDynamicSecret(t *testing.T) {
 }
 
 func TestAccResourceSecretRecreatedWhenDeletedOutsideTerraform(t *testing.T) {
+	testAccPreCheck(t)
 	secretKey := "Test-Secret-" + generateRandomString()
 	secretValue := generateRandomString()
 	projectName := "Test-Project-" + generateRandomString()
