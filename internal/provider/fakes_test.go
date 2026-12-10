@@ -31,6 +31,8 @@ func (c *fakeBitwardenClient) Generators() sdk.GeneratorsInterface    { return n
 func (c *fakeBitwardenClient) Close()                                 {}
 
 type fakeProjects struct {
+	listResponse   *sdk.ProjectsResponse
+	listErr        error
 	getResponse    *sdk.ProjectResponse
 	getErr         error
 	deleteResponse *sdk.ProjectsDeleteResponse
@@ -42,7 +44,7 @@ func (f *fakeProjects) Create(string, string) (*sdk.ProjectResponse, error) {
 }
 
 func (f *fakeProjects) List(string) (*sdk.ProjectsResponse, error) {
-	return nil, errors.New("not implemented")
+	return f.listResponse, f.listErr
 }
 
 func (f *fakeProjects) Get(string) (*sdk.ProjectResponse, error) {
@@ -58,6 +60,8 @@ func (f *fakeProjects) Delete([]string) (*sdk.ProjectsDeleteResponse, error) {
 }
 
 type fakeSecrets struct {
+	listResponse   *sdk.SecretIdentifiersResponse
+	listErr        error
 	getResponse    *sdk.SecretResponse
 	getErr         error
 	deleteResponse *sdk.SecretsDeleteResponse
@@ -69,7 +73,7 @@ func (f *fakeSecrets) Create(string, string, string, string, []string) (*sdk.Sec
 }
 
 func (f *fakeSecrets) List(string) (*sdk.SecretIdentifiersResponse, error) {
-	return nil, errors.New("not implemented")
+	return f.listResponse, f.listErr
 }
 
 func (f *fakeSecrets) Get(string) (*sdk.SecretResponse, error) {

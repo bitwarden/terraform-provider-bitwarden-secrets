@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/bitwarden/sdk-go/v2"
-	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework-validators/helpers/validatordiag"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -29,6 +29,34 @@ var (
 // The SDK trims project names before encrypting them, so a name with surrounding whitespace
 // would come back different from the configuration and fail with an inconsistent result.
 var projectNameRegex = regexp.MustCompile(`\A[^\s\p{Z}]([\s\S]*[^\s\p{Z}])?\z`)
+
+// The server limits the encrypted name to 1000 characters. An AES-CBC encrypted string is
+// "2." + 24 (iv) + "|" + base64(padded ciphertext) + "|" + 44 (mac); at 43 cipher blocks the
+// total is 992, and 44 blocks would be 1012. PKCS7 always pads, so 43 blocks hold 687 bytes.
+const maxEncryptedNameBytes = 687
+
+type utf8ByteLengthValidator struct {
+	min, max int
+}
+
+func (v utf8ByteLengthValidator) Description(_ context.Context) string {
+	return fmt.Sprintf("UTF-8 encoded length must be between %d and %d bytes", v.min, v.max)
+}
+
+func (v utf8ByteLengthValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v utf8ByteLengthValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	if n := len(req.ConfigValue.ValueString()); n < v.min || n > v.max {
+		resp.Diagnostics.Append(validatordiag.InvalidAttributeValueDiagnostic(
+			req.Path, v.Description(ctx), fmt.Sprintf("%d", n),
+		))
+	}
+}
 
 // NewProjectResource is a helper function to simplify the provider implementation.
 func NewProjectResource() resource.Resource {
@@ -67,11 +95,11 @@ func (p *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"name": schema.StringAttribute{
-				Description:         "String representation of the name of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.",
-				MarkdownDescription: "String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.",
+				Description:         "String representation of the name of the project inside Bitwarden Secrets Manager. Must be between 1 and 687 bytes long when UTF-8 encoded (the server limits the encrypted name) and must not start or end with whitespace.",
+				MarkdownDescription: "String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 687 bytes long when UTF-8 encoded (the server limits the encrypted name) and must not start or end with whitespace.",
 				Required:            true,
 				Validators: []validator.String{
-					stringvalidator.UTF8LengthBetween(1, 500),
+					utf8ByteLengthValidator{min: 1, max: maxEncryptedNameBytes},
 					stringvalidator.RegexMatches(projectNameRegex, "must not be empty or start or end with whitespace"),
 				},
 			},
@@ -177,6 +205,23 @@ func (p *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
+func (p *projectResource) confirmGone(id, organizationID string) (bool, error) {
+	if organizationID == "" {
+		organizationID = p.organizationId
+	}
+	return confirmGone("project", id, func() ([]string, error) {
+		list, err := p.bitwardenClient.Projects().List(organizationID)
+		if err != nil || list == nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(list.Data))
+		for _, project := range list.Data {
+			ids = append(ids, project.ID)
+		}
+		return ids, nil
+	})
+}
+
 func (p *projectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	tflog.Info(ctx, "Reading Project Resource")
 
@@ -197,11 +242,18 @@ func (p *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	project, err := p.bitwardenClient.Projects().Get(state.ID.ValueString())
 	if err != nil {
 		if isNotFoundError(err) {
-			tflog.Warn(ctx, "Project not found or no longer accessible, removing it from state", map[string]interface{}{
-				"id": state.ID.ValueString(),
-			})
-			resp.State.RemoveResource(ctx)
-			return
+			gone, verifyErr := p.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Read Project with id: "+state.ID.ValueString(), verifyErr.Error())
+				return
+			}
+			if gone {
+				tflog.Warn(ctx, "Project no longer exists, removing it from state", map[string]interface{}{
+					"id": state.ID.ValueString(),
+				})
+				resp.State.RemoveResource(ctx)
+				return
+			}
 		}
 		resp.Diagnostics.AddError(
 			"Unable to Read Project with id: "+state.ID.ValueString(),
@@ -306,14 +358,15 @@ func (p *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 }
 
 func (p *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	if err := uuid.Validate(req.ID); err != nil {
+	id, err := canonicalUUID(req.ID)
+	if err != nil {
 		resp.Diagnostics.AddError(
 			"Invalid Import ID",
 			fmt.Sprintf("The import ID must be the UUID of a project, got: %q", req.ID),
 		)
 		return
 	}
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 func setProjectState(state *projectResourceModel, project *sdk.ProjectResponse) {

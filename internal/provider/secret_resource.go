@@ -3,9 +3,13 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/bitwarden/sdk-go/v2"
+	"github.com/hashicorp/terraform-plugin-framework-validators/helpers/validatordiag"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -24,6 +28,57 @@ var (
 	_ resource.ResourceWithConfigure   = &secretResource{}
 	_ resource.ResourceWithImportState = &secretResource{}
 )
+
+// The SDK trims the note, so surrounding whitespace would come back different from the
+// configuration and fail with an inconsistent result. An empty note is allowed.
+var secretNoteRegex = regexp.MustCompile(`\A([^\s\p{Z}]([\s\S]*[^\s\p{Z}])?)?\z`)
+
+// Defaults of the min_* attributes. A null config value still counts at this value, which
+// the stock AtLeastSumOf validator does not do because defaults are applied after validation.
+const defaultGeneratorMinimum = 1
+
+var generatorMinimumPaths = []string{"min_lowercase", "min_uppercase", "min_number", "min_special"}
+
+type lengthAtLeastMinimumsValidator struct{}
+
+func (lengthAtLeastMinimumsValidator) Description(_ context.Context) string {
+	return "value must be at least the sum of min_lowercase, min_uppercase, min_number and min_special, using 1 for any that is not set"
+}
+
+func (v lengthAtLeastMinimumsValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v lengthAtLeastMinimumsValidator) ValidateInt64(ctx context.Context, req validator.Int64Request, resp *validator.Int64Response) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	var sum int64
+	for _, name := range generatorMinimumPaths {
+		var minimum types.Int64
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(name), &minimum)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if minimum.IsUnknown() {
+			return
+		}
+		if minimum.IsNull() {
+			sum += defaultGeneratorMinimum
+		} else {
+			sum += minimum.ValueInt64()
+		}
+	}
+
+	if req.ConfigValue.ValueInt64() < sum {
+		resp.Diagnostics.Append(validatordiag.InvalidAttributeValueDiagnostic(
+			req.Path,
+			fmt.Sprintf("must be at least sum of min_lowercase, min_uppercase, min_number and min_special (%d)", sum),
+			fmt.Sprintf("%d", req.ConfigValue.ValueInt64()),
+		))
+	}
+}
 
 // NewSecretResource is a helper function to simplify the provider implementation.
 func NewSecretResource() resource.Resource {
@@ -78,6 +133,9 @@ func (s *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Description:         "String representation of the key of the secret. Inside Bitwarden Secrets Manager this is called \"name\".",
 				MarkdownDescription: "String representation of the `key` of the secret. Inside Bitwarden Secrets Manager this is called \"name\".",
 				Required:            true,
+				Validators: []validator.String{
+					stringvalidator.RegexMatches(projectNameRegex, "must not be empty or start or end with whitespace"),
+				},
 			},
 			"value": schema.StringAttribute{
 				Description:         "String representation of the value of the secret inside Bitwarden Secrets Manager. This attribute is sensitive. The Dynamic Secrets feature enables compatibility with secret value changes in Bitwarden Secrets Manager without changes to the terraform plan.",
@@ -88,15 +146,19 @@ func (s *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"note": schema.StringAttribute{
 				Description:         "String representation of the note of the secret inside Bitwarden Secrets Manager.",
-				MarkdownDescription: "String representation of the `note` of the secret inside Bitwarden Secrets Manager.",
+				MarkdownDescription: "String representation of the `note` of the secret inside Bitwarden Secrets Manager. Must not start or end with whitespace.",
 				Computed:            true,
 				Optional:            true,
+				Validators: []validator.String{
+					stringvalidator.RegexMatches(secretNoteRegex, "must not start or end with whitespace"),
+				},
 			},
 			"project_id": schema.StringAttribute{
 				Description:         "String representation of the ID of the project to which the secrets belongs. If the used machine account has no read access to this project, access will not be granted.",
 				MarkdownDescription: "String representation of the `ID` of the project to which the secret belongs. If the used machine account has no read access to this project, access will not be granted.",
 				Computed:            true,
 				Optional:            true,
+				Validators:          []validator.String{canonicalUUIDValidate()},
 			},
 			"organization_id": schema.StringAttribute{
 				Description:         "String representation of the ID of the organization to which the secrets belongs.",
@@ -130,12 +192,7 @@ func (s *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Optional:    true,
 				Default:     int64default.StaticInt64(64),
 				Validators: []validator.Int64{
-					int64validator.AtLeastSumOf(path.Expressions{
-						path.MatchRoot("min_lowercase"),
-						path.MatchRoot("min_uppercase"),
-						path.MatchRoot("min_number"),
-						path.MatchRoot("min_special"),
-					}...),
+					lengthAtLeastMinimumsValidator{},
 				},
 			},
 			"lowercase": schema.BoolAttribute{
@@ -329,6 +386,23 @@ func (s *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 }
 
+func (s *secretResource) confirmGone(id, organizationID string) (bool, error) {
+	if organizationID == "" {
+		organizationID = s.organizationId
+	}
+	return confirmGone("secret", id, func() ([]string, error) {
+		list, err := s.bitwardenClient.Secrets().List(organizationID)
+		if err != nil || list == nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(list.Data))
+		for _, secret := range list.Data {
+			ids = append(ids, secret.ID)
+		}
+		return ids, nil
+	})
+}
+
 func (s *secretResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	tflog.Info(ctx, "Reading Secret Resource")
 
@@ -350,15 +424,32 @@ func (s *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	secret, err := s.bitwardenClient.Secrets().Get(state.ID.ValueString())
 	if err != nil {
 		if isNotFoundError(err) {
-			tflog.Warn(ctx, "Secret not found or no longer accessible, removing it from state", map[string]interface{}{
-				"id": state.ID.ValueString(),
-			})
-			resp.State.RemoveResource(ctx)
-			return
+			gone, verifyErr := s.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Read Secret with id: "+state.ID.ValueString(), verifyErr.Error())
+				return
+			}
+			if gone {
+				tflog.Warn(ctx, "Secret no longer exists, removing it from state", map[string]interface{}{
+					"id": state.ID.ValueString(),
+				})
+				resp.State.RemoveResource(ctx)
+				return
+			}
 		}
 		resp.Diagnostics.AddError(
 			"Unable to Read Secret with id: "+state.ID.ValueString(),
 			err.Error(),
+		)
+		return
+	}
+
+	// Only an import (no organization in state yet) is checked, so existing secrets keep
+	// refreshing whatever organization the provider is configured with.
+	if state.OrganizationID.IsNull() && !strings.EqualFold(secret.OrganizationID, s.organizationId) {
+		resp.Diagnostics.AddError(
+			"Secret Belongs to a Different Organization",
+			fmt.Sprintf("The secret with id %s belongs to organization %s, but the provider is configured for organization %s.", secret.ID, secret.OrganizationID, s.organizationId),
 		)
 		return
 	}
@@ -441,6 +532,17 @@ func (s *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 		projectIDsArgument(projectID),
 	)
 	if err != nil {
+		if isNotFoundError(err) {
+			resp.Diagnostics.AddError(
+				"Unable to Update Secret",
+				"The secret could not be found or is no longer readable by this access token. "+
+					"This happens when the project it belonged to was deleted or replaced in the same apply: "+
+					"the secret is left without a project, and machine accounts cannot read project-less secrets. "+
+					"Apply with a member (user) credential, or move the secret to the new project before replacing the old one. "+
+					"Original error: "+err.Error(),
+			)
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Unable to Update Secret",
 			err.Error(),
@@ -517,8 +619,36 @@ func (s *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (s *secretResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	// Retrieve import ID and save to id attribute
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	id, err := canonicalUUID(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Invalid Import ID",
+			fmt.Sprintf("The import ID must be the UUID of a secret, got: %q", req.ID),
+		)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	setImportedGeneratorDefaults(ctx, resp)
+}
+
+// The generator attributes are not stored on the server. They must be in state at their
+// defaults, otherwise the first plan sees a changed generator config and Update replaces
+// the imported value with a newly generated one.
+func setImportedGeneratorDefaults(ctx context.Context, resp *resource.ImportStateResponse) {
+	bools := map[string]bool{"avoid_ambiguous": false, "lowercase": true, "numbers": true, "special": false, "uppercase": true}
+	for name, v := range bools {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(name), v)...)
+	}
+	ints := map[string]int64{
+		"length":        64,
+		"min_lowercase": defaultGeneratorMinimum,
+		"min_number":    defaultGeneratorMinimum,
+		"min_special":   defaultGeneratorMinimum,
+		"min_uppercase": defaultGeneratorMinimum,
+	}
+	for name, v := range ints {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(name), v)...)
+	}
 }
 
 func createSecretValue(config *secretResourceModel, bitwardenClient sdk.BitwardenClientInterface) (string, error) {

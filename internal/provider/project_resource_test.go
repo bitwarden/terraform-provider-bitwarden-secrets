@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/bitwarden/sdk-go/v2"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -47,8 +49,8 @@ func TestAccResourceProjectExpectErrorOnInvalidName(t *testing.T) {
 				ExpectError: regexp.MustCompile("must not be empty or start or end with whitespace"),
 			},
 			{
-				Config:      buildProviderConfigFromEnvFile(t) + buildProjectResourceConfig(strings.Repeat("a", 501)),
-				ExpectError: regexp.MustCompile("string length must be between 1 and 500"),
+				Config:      buildProviderConfigFromEnvFile(t) + buildProjectResourceConfig(strings.Repeat("a", 688)),
+				ExpectError: regexp.MustCompile("UTF-8 encoded length must be between 1 and 687 bytes"),
 			},
 		},
 	})
@@ -257,6 +259,7 @@ func TestProjectResourceReadRemovesResourceWhenNotFound(t *testing.T) {
 	ctx := context.Background()
 	client := newFakeBitwardenClient()
 	client.projects.getErr = errFakeNotFound
+	client.projects.listResponse = &sdk.ProjectsResponse{}
 	r := newTestProjectResource(client)
 	state := newTestProjectState(t, r)
 
@@ -267,6 +270,36 @@ func TestProjectResourceReadRemovesResourceWhenNotFound(t *testing.T) {
 	}
 	if !resp.State.Raw.IsNull() {
 		t.Fatal("expected the project to be removed from state")
+	}
+}
+
+func TestProjectResourceReadKeepsStateWhenOrganizationUnreachable(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		listResponse *sdk.ProjectsResponse
+		listErr      error
+	}{
+		"listing forbidden": {listErr: errors.New("API error: Received error message from server: [404 Not Found] ")},
+		"listing text 404":  {listErr: errors.New("API error: error in response: status code 404 Not Found: ")},
+		"still listed":      {listResponse: &sdk.ProjectsResponse{Data: []sdk.ProjectResponse{{ID: fakeProjectID}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeBitwardenClient()
+			client.projects.getErr = errFakeNotFound
+			client.projects.listResponse = tc.listResponse
+			client.projects.listErr = tc.listErr
+			r := newTestProjectResource(client)
+			state := newTestProjectState(t, r)
+
+			resp := &fwresource.ReadResponse{State: state}
+			r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected an error diagnostic")
+			}
+			if resp.State.Raw.IsNull() {
+				t.Fatal("expected the project to stay in state")
+			}
+		})
 	}
 }
 
@@ -377,5 +410,34 @@ func TestProjectResourceImportRejectsInvalidID(t *testing.T) {
 	r.ImportState(ctx, fwresource.ImportStateRequest{ID: "not-a-uuid"}, resp)
 	if !resp.Diagnostics.HasError() {
 		t.Fatal("expected an error diagnostic for an invalid import id")
+	}
+}
+
+func TestUTF8ByteLengthValidatorUsesBytes(t *testing.T) {
+	v := utf8ByteLengthValidator{min: 1, max: maxEncryptedNameBytes}
+	cases := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{"500 ascii", strings.Repeat("a", 500), false},
+		{"max ascii", strings.Repeat("a", maxEncryptedNameBytes), false},
+		{"max ascii plus one", strings.Repeat("a", maxEncryptedNameBytes+1), true},
+		{"343 two-byte characters", strings.Repeat("é", 343), false},
+		{"344 two-byte characters", strings.Repeat("é", 344), true},
+		{"500 two-byte characters", strings.Repeat("é", 500), true},
+		{"500 four-byte characters", strings.Repeat("🚀", 500), true},
+		{"empty", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &validator.StringResponse{}
+			v.ValidateString(context.Background(), validator.StringRequest{
+				Path: path.Root("name"), ConfigValue: types.StringValue(tc.value),
+			}, resp)
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("wantErr=%v, diagnostics: %v", tc.wantErr, resp.Diagnostics)
+			}
+		})
 	}
 }

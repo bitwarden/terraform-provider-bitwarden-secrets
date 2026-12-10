@@ -28,7 +28,7 @@ resource "bitwarden-secrets_secret" "example" {
 
 ### Required
 
-- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 500 characters long and must not start or end with whitespace.
+- `name` (String) String representation of the `name` of the project inside Bitwarden Secrets Manager. Must be between 1 and 687 bytes long when UTF-8 encoded (the server limits the encrypted name) and must not start or end with whitespace.
 
 ### Read-Only
 
