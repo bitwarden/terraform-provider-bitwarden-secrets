@@ -69,6 +69,7 @@ func importedID(t *testing.T, importFn func(context.Context, resource.ImportStat
 }
 
 func TestImportStateCanonicalisesIDs(t *testing.T) {
+	ma, _, maState := newTestMachineAccountResource(t)
 	secret := &secretResource{}
 	secretState := newTestSecretState(t, secret)
 	project := &projectResource{}
@@ -78,8 +79,9 @@ func TestImportStateCanonicalisesIDs(t *testing.T) {
 		fn    func(context.Context, resource.ImportStateRequest, *resource.ImportStateResponse)
 		state tfsdk.State
 	}{
-		"secret":  {secret.ImportState, secretState},
-		"project": {project.ImportState, projectState},
+		"machine account": {ma.ImportState, maState},
+		"secret":          {secret.ImportState, secretState},
+		"project":         {project.ImportState, projectState},
 	}
 	for rname, c := range cases {
 		for name, in := range nonCanonicalTestIDs {

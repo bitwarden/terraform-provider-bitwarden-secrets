@@ -150,6 +150,23 @@ func (r *machineAccountResource) requireClient(diags *diag.Diagnostics) bool {
 	return true
 }
 
+func (r *machineAccountResource) confirmGone(id, organizationID string) (bool, error) {
+	if organizationID == "" {
+		organizationID = r.organizationId
+	}
+	return confirmGone("machine account", id, func() ([]string, error) {
+		list, err := r.bitwardenClient.MachineAccounts().List(organizationID)
+		if err != nil || list == nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(list.Data))
+		for _, account := range list.Data {
+			ids = append(ids, account.ID)
+		}
+		return ids, nil
+	})
+}
+
 func machineAccountToModel(machineAccount *sdk.MachineAccountResponse) machineAccountResourceModel {
 	return machineAccountResourceModel{
 		ID:             types.StringValue(machineAccount.ID),
@@ -190,8 +207,15 @@ func (r *machineAccountResource) Read(ctx context.Context, req resource.ReadRequ
 	machineAccount, err := r.bitwardenClient.MachineAccounts().Get(state.ID.ValueString())
 	if err != nil {
 		if isNotFoundError(err) {
-			resp.State.RemoveResource(ctx)
-			return
+			gone, verifyErr := r.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Read Machine Account with id: "+state.ID.ValueString(), verifyErr.Error())
+				return
+			}
+			if gone {
+				resp.State.RemoveResource(ctx)
+				return
+			}
 		}
 		resp.Diagnostics.AddError("Unable to Read Machine Account with id: "+state.ID.ValueString(), err.Error())
 		return
@@ -229,12 +253,27 @@ func (r *machineAccountResource) Delete(ctx context.Context, req resource.Delete
 
 	if _, err := r.bitwardenClient.MachineAccounts().Delete([]string{state.ID.ValueString()}); err != nil {
 		if isNotFoundError(err) {
-			return
+			gone, verifyErr := r.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
+			if verifyErr != nil {
+				resp.Diagnostics.AddError("Unable to Delete Machine Account", verifyErr.Error())
+				return
+			}
+			if gone {
+				return
+			}
 		}
 		resp.Diagnostics.AddError("Unable to Delete Machine Account", err.Error())
 	}
 }
 
 func (r *machineAccountResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	id, err := canonicalUUID(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Invalid Import ID",
+			fmt.Sprintf("The import ID must be the UUID of a machine account, got: %q", req.ID),
+		)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }

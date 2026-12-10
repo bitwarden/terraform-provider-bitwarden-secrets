@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -194,6 +195,7 @@ func TestAccessPolicyResourceReadRemovesMissingGrant(t *testing.T) {
 		}
 	})
 	t.Run("target deleted", func(t *testing.T) {
+		h.r.client = &mockClient{accessPolicies: fake, projects: &fakeProjects{listResponse: &sdk.ProjectsResponse{}}}
 		fake.missing[fakeKey("project", apProjectID)] = true
 		got, d := h.read(state)
 		mustOK(t, d)
@@ -202,6 +204,68 @@ func TestAccessPolicyResourceReadRemovesMissingGrant(t *testing.T) {
 		}
 		mustOK(t, h.delete(state))
 	})
+}
+
+func TestAccessPolicyResourceReadKeepsStateWhenTargetUnreachable(t *testing.T) {
+	cases := map[string]struct {
+		suffix string
+		client func(listErr error, listed bool) *mockClient
+	}{
+		"project": {"project_user_access", func(listErr error, listed bool) *mockClient {
+			f := &fakeProjects{listErr: listErr, listResponse: &sdk.ProjectsResponse{}}
+			if listed {
+				f.listResponse.Data = []sdk.ProjectResponse{{ID: apProjectID}}
+			}
+			return &mockClient{projects: f}
+		}},
+		"secret": {"secret_user_access", func(listErr error, listed bool) *mockClient {
+			f := &fakeSecrets{listErr: listErr, listResponse: &sdk.SecretIdentifiersResponse{}}
+			if listed {
+				f.listResponse.Data = []sdk.SecretIdentifierResponse{{ID: apProjectID}}
+			}
+			return &mockClient{secrets: f}
+		}},
+		"machine account": {"machine_account_user_access", func(listErr error, listed bool) *mockClient {
+			f := newFakeMachineAccounts()
+			f.listErr = listErr
+			if listed {
+				f.accounts[apProjectID] = sdk.MachineAccountResponse{ID: apProjectID, OrganizationID: testMemberOrganizationID}
+			}
+			return &mockClient{machineAccounts: f}
+		}},
+	}
+	for name, tc := range cases {
+		for _, scenario := range []string{"gone", "forbidden", "listed"} {
+			t.Run(name+"/"+scenario, func(t *testing.T) {
+				fake := newFakeAccessPolicies()
+				var listErr error
+				if scenario == "forbidden" {
+					listErr = errors.New("API error: Received error message from server: [404 Not Found] ")
+				}
+				client := tc.client(listErr, scenario == "listed")
+				client.accessPolicies = fake
+				h := newAPHarness(t, tc.suffix, fake)
+				h.r.client = client
+				fake.missing[fakeKey(h.r.desc.targetType, apProjectID)] = true
+				_, state := h.value(apProjectID+"/"+apUserID, apProjectID, apUserID, "read")
+
+				got, d := h.read(state)
+				if scenario == "gone" {
+					mustOK(t, d)
+					if !got.Raw.IsNull() {
+						t.Fatal("expected resource removed from state")
+					}
+					return
+				}
+				if !d.HasError() {
+					t.Fatal("expected an error")
+				}
+				if got.Raw.IsNull() {
+					t.Fatal("expected resource to stay in state")
+				}
+			})
+		}
+	}
 }
 
 func TestAccessPolicyResourceRejectsUnsupportedPermission(t *testing.T) {

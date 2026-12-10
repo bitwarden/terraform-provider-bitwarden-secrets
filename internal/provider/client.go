@@ -290,7 +290,8 @@ func resolveMemberSignIn(block *memberSignInModel, getenv func(string) string) (
 		diags.AddAttributeError(
 			blockPath,
 			"Conflicting member unlock options",
-			"Set only one of master_password or use_key_connector (or key_connector_url).",
+			"Set only one of master_password or use_key_connector (or key_connector_url). Currently set: "+
+				strings.Join(unlockSources(block, getenv), ", ")+".",
 		)
 	}
 
@@ -304,4 +305,23 @@ func memberHasOrganization(organizationIDs []string, organizationID string) bool
 		}
 	}
 	return false
+}
+
+// unlockSources names each unlock option that is set and where it comes from,
+// so a stray environment variable is easy to spot.
+func unlockSources(block *memberSignInModel, getenv func(string) string) []string {
+	var sources []string
+	add := func(name, env string, inConfig, inEnv bool) {
+		switch {
+		case inConfig:
+			sources = append(sources, name+" (configuration)")
+		case inEnv:
+			sources = append(sources, name+" ("+env+" environment variable)")
+		}
+	}
+	add("master_password", envMasterPassword, !block.MasterPassword.IsNull() && block.MasterPassword.ValueString() != "", getenv(envMasterPassword) != "")
+	envKC, _ := strconv.ParseBool(getenv(envUseKeyConnector))
+	add("use_key_connector", envUseKeyConnector, block.UseKeyConnector.ValueBool(), block.UseKeyConnector.IsNull() && envKC)
+	add("key_connector_url", envKeyConnectorURL, block.KeyConnectorURL.ValueString() != "", getenv(envKeyConnectorURL) != "")
+	return sources
 }

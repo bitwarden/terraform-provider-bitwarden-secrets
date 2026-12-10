@@ -174,3 +174,34 @@ func TestMachineAccountResourceImportUsesID(t *testing.T) {
 		t.Fatalf("import: %v %+v", resp.Diagnostics, got)
 	}
 }
+
+func TestMachineAccountResourceUnreachableOrganizationKeepsState(t *testing.T) {
+	ctx := context.Background()
+	r, fake, empty := newTestMachineAccountResource(t)
+	s := empty.Schema
+	const id = "00000000-0000-4000-8000-000000000001"
+	state := tfsdk.State{Schema: s, Raw: machineAccountValue(id, testMemberOrganizationID, "ci")}
+
+	// A disabled organization, a member without Secrets Manager access and an
+	// api_url that points at Identity all answer 404 for every request.
+	fake.listErr = errFakeNotFound
+
+	readResp := resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, &readResp)
+	if !readResp.Diagnostics.HasError() || readResp.State.Raw.IsNull() {
+		t.Fatalf("read must fail and keep state, errors=%v null=%v", readResp.Diagnostics, readResp.State.Raw.IsNull())
+	}
+
+	deleteResp := resource.DeleteResponse{State: state}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, &deleteResp)
+	if !deleteResp.Diagnostics.HasError() || deleteResp.State.Raw.IsNull() {
+		t.Fatalf("delete must fail and keep state, errors=%v", deleteResp.Diagnostics)
+	}
+
+	fake.listErr = nil
+	readResp = resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, &readResp)
+	if readResp.Diagnostics.HasError() || !readResp.State.Raw.IsNull() {
+		t.Fatalf("read of a deleted account in a reachable organization should drop it: %v", readResp.Diagnostics)
+	}
+}

@@ -43,6 +43,7 @@ type machineAccountAccessTokenModel struct {
 // It carries the token ID only, never the token value.
 type machineAccountAccessTokenPrivate struct {
 	MachineAccountID string `json:"machine_account_id"`
+	OrganizationID   string `json:"organization_id,omitempty"`
 	ID               string `json:"id"`
 }
 
@@ -157,6 +158,7 @@ func (e *machineAccountAccessTokenEphemeralResource) Open(ctx context.Context, r
 	if data.RevokeOnClose.ValueBool() {
 		private, err := json.Marshal(machineAccountAccessTokenPrivate{
 			MachineAccountID: data.MachineAccountID.ValueString(),
+			OrganizationID:   data.OrganizationID.ValueString(),
 			ID:               token.ID,
 		})
 		if err != nil {
@@ -187,5 +189,24 @@ func (e *machineAccountAccessTokenEphemeralResource) Close(ctx context.Context, 
 	if err := e.bitwardenClient.AccessTokens().Revoke(private.MachineAccountID, []string{private.ID}); err != nil {
 		resp.Diagnostics.AddError("Unable to Revoke Machine Account Access Token",
 			fmt.Sprintf("Access token %s for machine account %s was not revoked: %s", private.ID, private.MachineAccountID, err))
+		return
+	}
+
+	// The server can answer a revoke with success and still keep the token, for example when
+	// the caller has no explicit grant on a machine account another member created.
+	if private.OrganizationID == "" {
+		return
+	}
+	remaining, err := e.bitwardenClient.AccessTokens().List(private.OrganizationID, private.MachineAccountID)
+	if err != nil || remaining == nil {
+		return
+	}
+	for _, token := range remaining.Data {
+		if token.ID == private.ID {
+			resp.Diagnostics.AddWarning("Machine Account Access Token Not Revoked",
+				fmt.Sprintf("The server accepted the revoke request, but access token %s is still active on machine account %s. "+
+					"Revoke it in the Bitwarden web app, or grant this user write access to the machine account.", private.ID, private.MachineAccountID))
+			return
+		}
 	}
 }
