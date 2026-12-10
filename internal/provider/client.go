@@ -45,9 +45,9 @@ type memberSignIn struct {
 
 type authConfig struct {
 	APIURL, IdentityURL string
-	AccessToken         string // access-token mode
+	AccessToken         string
 	StateFile           string
-	Member              *memberSignIn // member mode
+	Member              *memberSignIn
 }
 
 // Assigned by sdk_client.go and replaced in tests. Returns the organization IDs

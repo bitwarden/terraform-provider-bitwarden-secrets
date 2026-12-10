@@ -100,7 +100,6 @@ func readEnvFile(envFile string) (map[string]string, error) {
 	return envMap, nil
 }
 
-// readEnvFileKeys reads an env file and fails if any of the given keys is missing or empty.
 func readEnvFileKeys(envFile string, keys ...string) (map[string]string, error) {
 	envMap, err := godotenv.Read(envFile)
 	if err != nil {

@@ -153,7 +153,6 @@ func TestAccessPolicyResourceLifecycle(t *testing.T) {
 		t.Fatalf("write still set after update: %+v", stored.Users)
 	}
 
-	// Drift made outside Terraform is picked up on refresh.
 	fake.set("project", apProjectID, sdk.AccessPolicies{Users: []sdk.AccessPolicyEntry{{GranteeID: apUserID, Read: true, Write: true}}, Groups: []sdk.AccessPolicyEntry{other}})
 	state, d = h.read(state)
 	mustOK(t, d)

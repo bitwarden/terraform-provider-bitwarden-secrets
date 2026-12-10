@@ -28,7 +28,6 @@ func newKeyedMutex() *keyedMutex {
 	return &keyedMutex{locks: map[string]*keyedMutexEntry{}}
 }
 
-// Lock blocks until key is free and returns the function that releases it.
 func (k *keyedMutex) Lock(key string) func() {
 	k.mu.Lock()
 	entry, ok := k.locks[key]
