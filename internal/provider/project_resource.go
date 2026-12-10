@@ -20,7 +20,6 @@ import (
 )
 
 var (
-	// Ensure provider defined types fully satisfy framework interfaces.
 	_ resource.Resource                = &projectResource{}
 	_ resource.ResourceWithConfigure   = &projectResource{}
 	_ resource.ResourceWithImportState = &projectResource{}
@@ -58,12 +57,10 @@ func (v utf8ByteLengthValidator) ValidateString(ctx context.Context, req validat
 	}
 }
 
-// NewProjectResource is a helper function to simplify the provider implementation.
 func NewProjectResource() resource.Resource {
 	return &projectResource{}
 }
 
-// projectResource defines the resource implementation.
 type projectResource struct {
 	bitwardenClient sdk.BitwardenClientInterface
 	organizationId  string
