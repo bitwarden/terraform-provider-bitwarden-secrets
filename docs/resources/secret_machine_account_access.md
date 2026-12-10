@@ -45,3 +45,5 @@ Import is supported using the following syntax:
 # The import ID is <secret_id>/<machine_account_id>.
 tofu import bitwarden-secrets_secret_machine_account_access.example 00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002
 ```
+
+Imports use the provider's `organization_id`. Changing it later doesn't move imported objects: they are looked up in the new organization and replaced.

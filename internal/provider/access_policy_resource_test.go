@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -335,11 +337,45 @@ func TestAccessPolicyResourceImportState(t *testing.T) {
 	if attr(t, state, "project_id") != apProjectID || attr(t, state, "machine_account_id") != apUserID {
 		t.Fatalf("import did not split the ID")
 	}
+	for name, in := range nonCanonicalTestIDs {
+		state, d := importState(in + "/" + strings.ToUpper(apUserID))
+		mustOK(t, d)
+		if got := attr(t, state, "id"); got != canonicalTestID+"/"+apUserID {
+			t.Errorf("%s: imported id %q", name, got)
+		}
+		if attr(t, state, "project_id") != canonicalTestID || attr(t, state, "machine_account_id") != apUserID {
+			t.Errorf("%s: attributes not canonicalised", name)
+		}
+	}
 	for _, bad := range []string{apProjectID, apProjectID + "/", "x/" + apUserID, apProjectID + "/" + apUserID + "/x"} {
 		if _, d := importState(bad); !diagsContain(d, "Invalid import ID") {
 			t.Errorf("%q: expected invalid import ID, got %v", bad, d)
 		}
 	}
+}
+
+func TestAccessPolicyResourceSchemaRejectsNonCanonicalIDs(t *testing.T) {
+	for _, d := range accessPolicyDescriptors {
+		r := &accessPolicyResource{desc: d}
+		var resp resource.SchemaResponse
+		r.Schema(context.Background(), resource.SchemaRequest{}, &resp)
+		for _, attrName := range []string{d.targetAttr, d.granteeAttr} {
+			a := resp.Schema.Attributes[attrName].(schemaStringAttribute)
+			for name, in := range nonCanonicalTestIDs {
+				vr := &validator.StringResponse{}
+				for _, v := range a.StringValidators() {
+					v.ValidateString(context.Background(), validator.StringRequest{Path: path.Root(attrName), ConfigValue: types.StringValue(in)}, vr)
+				}
+				if !vr.Diagnostics.HasError() {
+					t.Errorf("%s.%s: %s form accepted", d.typeSuffix, attrName, name)
+				}
+			}
+		}
+	}
+}
+
+type schemaStringAttribute interface {
+	StringValidators() []validator.String
 }
 
 func TestAccessPolicyResourcesRegistered(t *testing.T) {
@@ -388,5 +424,33 @@ func TestKeyedMutex(t *testing.T) {
 	<-acquired
 	if len(k.locks) != 0 {
 		t.Fatalf("locks not cleaned up: %d", len(k.locks))
+	}
+}
+
+func TestAccessPolicyResourceDeleteVerifiesNotFound(t *testing.T) {
+	for _, scenario := range []string{"gone", "forbidden", "listed"} {
+		t.Run(scenario, func(t *testing.T) {
+			fake := newFakeAccessPolicies()
+			projects := &fakeProjects{listResponse: &sdk.ProjectsResponse{}}
+			switch scenario {
+			case "forbidden":
+				projects.listErr = errors.New("API error: Received error message from server: [404 Not Found] ")
+			case "listed":
+				projects.listResponse.Data = []sdk.ProjectResponse{{ID: apProjectID}}
+			}
+			h := newAPHarness(t, "project_user_access", fake)
+			h.r.client = &mockClient{projects: projects, accessPolicies: fake}
+			fake.missing[fakeKey(h.r.desc.targetType, apProjectID)] = true
+			_, state := h.value(apProjectID+"/"+apUserID, apProjectID, apUserID, "read")
+
+			d := h.delete(state)
+			if scenario == "gone" {
+				mustOK(t, d)
+				return
+			}
+			if !d.HasError() {
+				t.Fatal("expected an error so the grant stays in state")
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/bitwarden/sdk-go/v2"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -845,6 +846,7 @@ func TestSecretResourceDeleteIgnoresNotFound(t *testing.T) {
 	ctx := context.Background()
 	client := newFakeBitwardenClient()
 	client.secrets.deleteErr = errFakeNotFound
+	client.secrets.listResponse = &sdk.SecretIdentifiersResponse{}
 	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
 	state := newTestSecretState(t, r)
 
@@ -852,6 +854,61 @@ func TestSecretResourceDeleteIgnoresNotFound(t *testing.T) {
 	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+}
+
+func TestSecretResourceDeleteReportsNotFoundWhenNotConfirmedGone(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		listResponse *sdk.SecretIdentifiersResponse
+		listErr      error
+	}{
+		"listing fails": {listErr: errors.New("API error: error in response: status code 404 Not Found: ")},
+		"still listed":  {listResponse: &sdk.SecretIdentifiersResponse{Data: []sdk.SecretIdentifierResponse{{ID: fakeSecretID}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeBitwardenClient()
+			client.secrets.deleteErr = errFakeNotFound
+			client.secrets.listResponse = tc.listResponse
+			client.secrets.listErr = tc.listErr
+			r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+			state := newTestSecretState(t, r)
+
+			resp := &fwresource.DeleteResponse{State: state}
+			r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected an error diagnostic")
+			}
+		})
+	}
+}
+
+type notFoundUpdateSecrets struct{ *fakeSecrets }
+
+func (notFoundUpdateSecrets) Update(string, string, string, string, string, []string) (*sdk.SecretResponse, error) {
+	return nil, errFakeNotFound
+}
+
+type updateNotFoundClient struct{ *fakeBitwardenClient }
+
+func (c *updateNotFoundClient) Secrets() sdk.SecretsInterface {
+	return notFoundUpdateSecrets{c.secrets}
+}
+
+func TestSecretResourceUpdateNotFoundReportsVerificationError(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.listErr = errors.New("API error: error in response: status code 404 Not Found: ")
+	r := &secretResource{bitwardenClient: &updateNotFoundClient{fakeBitwardenClient: client}, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.UpdateResponse{State: state}
+	r.Update(ctx, fwresource.UpdateRequest{State: state, Plan: tfsdk.Plan{Schema: state.Schema, Raw: state.Raw}}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic")
+	}
+	if !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "could not be listed") {
+		t.Fatalf("expected the verification error, got %q", resp.Diagnostics.Errors()[0].Detail())
 	}
 }
 
@@ -979,4 +1036,61 @@ func TestSecretNoteRegex(t *testing.T) {
 			t.Errorf("expected %q to be an invalid note", v)
 		}
 	}
+}
+
+func TestSecretResourceReadRejectsImportFromOtherOrganization(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		secretOrg string
+		wantErr   bool
+	}{
+		"different organization":  {secretOrg: "11111111-2222-3333-4444-555555555555", wantErr: true},
+		"same organization":       {secretOrg: fakeOrganizationID},
+		"upper-case organization": {secretOrg: strings.ToUpper(fakeOrganizationID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeBitwardenClient()
+			client.secrets.getResponse = &sdk.SecretResponse{
+				ID:             fakeSecretID,
+				Key:            "key",
+				Value:          "value",
+				OrganizationID: tc.secretOrg,
+			}
+			r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+			state := newTestSecretState(t, r)
+			var model secretResourceModel
+			if diags := state.Get(ctx, &model); diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			model.OrganizationID = types.StringNull()
+			if diags := state.Set(ctx, &model); diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+
+			resp := &fwresource.ReadResponse{State: state}
+			r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("wantErr=%v, diagnostics: %v", tc.wantErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestSecretProjectIDRejectsEmptyString(t *testing.T) {
+	ctx := context.Background()
+	r := &secretResource{}
+	schemaResp := &fwresource.SchemaResponse{}
+	r.Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	attr, ok := schemaResp.Schema.Attributes["project_id"].(rschema.StringAttribute)
+	if !ok {
+		t.Fatal("project_id is not a string attribute")
+	}
+	for _, v := range attr.Validators {
+		resp := &validator.StringResponse{}
+		v.ValidateString(ctx, validator.StringRequest{ConfigValue: types.StringValue("")}, resp)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+	t.Fatal("expected an empty project_id to be rejected")
 }

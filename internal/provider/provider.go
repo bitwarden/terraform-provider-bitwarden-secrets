@@ -3,10 +3,8 @@ package provider
 import (
 	"context"
 	"os"
-	"regexp"
+	"strings"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/providervalidator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/function"
@@ -24,7 +22,6 @@ var (
 	_ provider.Provider                       = &BitwardenSecretsManagerProvider{}
 	_ provider.ProviderWithFunctions          = &BitwardenSecretsManagerProvider{}
 	_ provider.ProviderWithEphemeralResources = &BitwardenSecretsManagerProvider{}
-	_ provider.ProviderWithConfigValidators   = &BitwardenSecretsManagerProvider{}
 )
 
 // BitwardenSecretsManagerProvider defines the provider implementation.
@@ -55,10 +52,25 @@ type BitwardenSecretsManagerProviderDataStruct struct {
 	organizationId  string
 }
 
-func (p *BitwardenSecretsManagerProvider) ConfigValidators(_ context.Context) []provider.ConfigValidator {
-	return []provider.ConfigValidator{
-		providervalidator.Conflicting(path.MatchRoot("access_token"), path.MatchRoot("member_sign_in")),
+type memberClientIDValidator struct{}
+
+func (memberClientIDValidator) Description(context.Context) string {
+	return "must be the client ID of a personal API key (user.<id>)"
+}
+
+func (v memberClientIDValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (memberClientIDValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
 	}
+	id := req.ConfigValue.ValueString()
+	if strings.HasPrefix(id, memberClientIDPrefix) {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(req.Path, "Invalid member client_id", invalidClientIDDetail(id))
 }
 
 func (p *BitwardenSecretsManagerProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
@@ -126,7 +138,7 @@ func (p *BitwardenSecretsManagerProvider) Schema(_ context.Context, _ provider.S
 						MarkdownDescription: "Client ID of the personal API key, `user.<id>`. Environment variable: `BW_CLIENT_ID`.",
 						Optional:            true,
 						Validators: []validator.String{
-							stringvalidator.RegexMatches(regexp.MustCompile(`^user\.`), "must be the client ID of a personal API key (user.<id>)"),
+							memberClientIDValidator{},
 						},
 					},
 					"client_secret": schema.StringAttribute{
@@ -187,8 +199,8 @@ func (p *BitwardenSecretsManagerProvider) Configure(ctx context.Context, req pro
 	}
 	ctx = tflog.MaskAllFieldValuesStrings(ctx, cfg.secrets()...)
 	ctx = tflog.MaskMessageStrings(ctx, cfg.secrets()...)
-	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_api_url", cfg.APIURL)
-	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_identity_url", cfg.IdentityURL)
+	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_api_url", redactURL(cfg.APIURL))
+	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_identity_url", redactURL(cfg.IdentityURL))
 	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_organization_id", organizationId)
 	ctx = tflog.SetField(ctx, "bitwarden_secrets_manager_auth_mode", mode)
 	ctx = tflog.MaskFieldValuesWithFieldKeys(ctx, "bitwarden_secrets_manager_organization_id")

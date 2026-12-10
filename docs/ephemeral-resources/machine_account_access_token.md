@@ -18,6 +18,8 @@ The token value is never stored in state or plan files. A new token is issued on
 
 ~> With `revoke_on_close = false`, every plan and apply leaves another unrevoked token on the machine account. Always set `expire_at`, and remove old tokens in the Bitwarden web app.
 
+~> `Close` doesn't run when a run fails or is interrupted, so with the default `revoke_on_close = true` a token can still be left unrevoked. Set `expire_at` on every token, whatever the value of `revoke_on_close`.
+
 ## Example usage
 
 ```terraform

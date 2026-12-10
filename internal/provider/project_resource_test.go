@@ -370,6 +370,7 @@ func TestProjectResourceDeleteIgnoresNotFound(t *testing.T) {
 	ctx := context.Background()
 	client := newFakeBitwardenClient()
 	client.projects.deleteErr = errFakeNotFound
+	client.projects.listResponse = &sdk.ProjectsResponse{}
 	r := newTestProjectResource(client)
 	state := newTestProjectState(t, r)
 
@@ -377,6 +378,32 @@ func TestProjectResourceDeleteIgnoresNotFound(t *testing.T) {
 	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+}
+
+func TestProjectResourceDeleteKeepsErrorWhenNotFoundIsUnverified(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		listResponse *sdk.ProjectsResponse
+		listErr      error
+	}{
+		"listing forbidden": {listErr: errors.New("API error: Received error message from server: [404 Not Found] ")},
+		"still listed":      {listResponse: &sdk.ProjectsResponse{Data: []sdk.ProjectResponse{{ID: fakeProjectID}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeBitwardenClient()
+			client.projects.deleteErr = errFakeNotFound
+			client.projects.listResponse = tc.listResponse
+			client.projects.listErr = tc.listErr
+			r := newTestProjectResource(client)
+			state := newTestProjectState(t, r)
+
+			resp := &fwresource.DeleteResponse{State: state}
+			r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected an error diagnostic")
+			}
+		})
 	}
 }
 

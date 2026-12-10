@@ -221,6 +221,16 @@ func (r *machineAccountResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 
+	// Only an import (no organization in state yet) is checked, so existing accounts keep
+	// refreshing whatever organization the provider is configured with.
+	if state.OrganizationID.IsNull() && !strings.EqualFold(machineAccount.OrganizationID, r.organizationId) {
+		resp.Diagnostics.AddError(
+			"Machine Account Belongs to a Different Organization",
+			fmt.Sprintf("The machine account with id %s belongs to organization %s, but the provider is configured for organization %s.", machineAccount.ID, machineAccount.OrganizationID, r.organizationId),
+		)
+		return
+	}
+
 	state = machineAccountToModel(machineAccount)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -251,7 +261,8 @@ func (r *machineAccountResource) Delete(ctx context.Context, req resource.Delete
 		return
 	}
 
-	if _, err := r.bitwardenClient.MachineAccounts().Delete([]string{state.ID.ValueString()}); err != nil {
+	deleteResponse, err := r.bitwardenClient.MachineAccounts().Delete([]string{state.ID.ValueString()})
+	if err != nil {
 		if isNotFoundError(err) {
 			gone, verifyErr := r.confirmGone(state.ID.ValueString(), state.OrganizationID.ValueString())
 			if verifyErr != nil {
@@ -263,6 +274,14 @@ func (r *machineAccountResource) Delete(ctx context.Context, req resource.Delete
 			}
 		}
 		resp.Diagnostics.AddError("Unable to Delete Machine Account", err.Error())
+		return
+	}
+	if deleteResponse == nil || len(deleteResponse.Data) == 0 {
+		resp.Diagnostics.AddError("Unable to Delete Machine Account", "The server returned an empty delete response.")
+		return
+	}
+	if deleteResponse.Data[0].Error != nil {
+		resp.Diagnostics.AddError("Unable to Delete Machine Account", *deleteResponse.Data[0].Error)
 	}
 }
 

@@ -138,6 +138,37 @@ provider "bitwarden-secrets" {
 }
 ```
 
+### Provider organization
+
+Resources and imports use the provider's `organization_id`. `terraform import` looks the object up in that organization, so import with the provider configured for the organization that owns it. Changing `organization_id` on an existing configuration does not move resources: objects that use the default organization are looked up in the new one, are reported as not found, and are replaced. Machine accounts that use the default organization are replaced when it changes. Create a new state, or import the objects again, when you switch organizations.
+
+### Locking
+
+Grant resources are serialized with a lock that is held per provider configuration. Two concurrent runs, or two provider configurations (for example an aliased provider), don't share a lock, so don't apply grants to the same project, secret or machine account from them at the same time.
+
+### Bootstrapping with member sign-in
+
+Provider configuration is evaluated before resources are created, so a provider can't depend on a machine account created in the same run. To create a machine account and then use its access token, use two provider configurations and apply in two phases:
+
+```terraform
+provider "bitwarden-secrets" {
+  alias           = "member"
+  api_url         = "https://api.bitwarden.com"
+  identity_url    = "https://identity.bitwarden.com"
+  organization_id = "< your organization uuid >"
+
+  member_sign_in {}
+}
+
+resource "bitwarden-secrets_machine_account" "ci" {
+  provider = bitwarden-secrets.member
+  name     = "ci"
+}
+```
+
+1. Create the machine account with the aliased member provider: `terraform apply -target=bitwarden-secrets_machine_account.ci`.
+2. Run a normal `terraform apply` once the dependent resources can use the machine account's access token.
+
 ### Machine account access tokens
 
 The `machine_account_access_token` **ephemeral resource** issues an access token for a machine account. The token value is never written to state or plan files. By default (`revoke_on_close = true`) the token is revoked when the run finishes. Set `revoke_on_close = false`, together with `expire_at`, only when the token is handed to something that keeps it, such as a write-only attribute of another resource.
@@ -203,5 +234,18 @@ provider "bitwarden-secrets" {
   identity_url    = "https://identity.bitwarden.com"
   access_token    = "< secret machine account access token >"
   organization_id = "< your organization uuid >"
+}
+
+# Sign in as an organization member instead of a machine account. Use this
+# provider block in place of the access_token one above.
+# client_id, client_secret and master_password are read from
+# BW_CLIENT_ID, BW_CLIENT_SECRET and BW_MASTER_PASSWORD.
+provider "bitwarden-secrets" {
+  alias           = "member"
+  api_url         = "https://api.bitwarden.com"
+  identity_url    = "https://identity.bitwarden.com"
+  organization_id = "< your organization uuid >"
+
+  member_sign_in {}
 }
 ```

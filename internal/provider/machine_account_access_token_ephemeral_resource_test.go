@@ -45,8 +45,8 @@ func accessTokenServer(t *testing.T) (tfprotov6.ProviderServer, *fakeAccessToken
 	for name, typ := range providerType.AttributeTypes {
 		values[name] = tftypes.NewValue(typ, nil)
 	}
-	values["api_url"] = tftypes.NewValue(tftypes.String, "http://localhost:4000")
-	values["identity_url"] = tftypes.NewValue(tftypes.String, "http://localhost:33656")
+	values["api_url"] = tftypes.NewValue(tftypes.String, "https://localhost:4000")
+	values["identity_url"] = tftypes.NewValue(tftypes.String, "https://localhost:33656")
 	values["organization_id"] = tftypes.NewValue(tftypes.String, testMemberOrganizationID)
 	values["access_token"] = tftypes.NewValue(tftypes.String, "provider-token")
 	config, _ := tfprotov6.NewDynamicValue(providerType, tftypes.NewValue(providerType, values))
@@ -163,6 +163,30 @@ func TestMachineAccountAccessTokenWarnsWhenRevokeIsIgnored(t *testing.T) {
 	if len(closeResp.Diagnostics) != 1 || closeResp.Diagnostics[0].Severity != tfprotov6.DiagnosticSeverityWarning ||
 		!strings.Contains(closeResp.Diagnostics[0].Summary, "Not Revoked") {
 		t.Fatalf("expected one not-revoked warning, got %v", closeResp.Diagnostics)
+	}
+}
+
+func TestMachineAccountAccessTokenWarnsWhenRevokeReturnsNotFound(t *testing.T) {
+	server, tokens, typ := accessTokenServer(t)
+
+	resp := openAccessToken(t, server, typ, map[string]tftypes.Value{
+		"machine_account_id": tftypes.NewValue(tftypes.String, testMachineAccount),
+		"name":               tftypes.NewValue(tftypes.String, "ci"),
+	})
+	if len(resp.Diagnostics) > 0 {
+		t.Fatalf("open: %v", resp.Diagnostics[0])
+	}
+	clear(tokens.tokens)
+
+	closeResp, err := server.CloseEphemeralResource(context.Background(), &tfprotov6.CloseEphemeralResourceRequest{
+		TypeName: accessTokenTypeName,
+		Private:  resp.Private,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(closeResp.Diagnostics) != 1 || closeResp.Diagnostics[0].Severity != tfprotov6.DiagnosticSeverityWarning {
+		t.Fatalf("expected a single warning, got %v", closeResp.Diagnostics)
 	}
 }
 
