@@ -1,8 +1,16 @@
 package provider
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"github.com/bitwarden/sdk-go/v2"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"regexp"
@@ -643,4 +651,322 @@ func TestAccResourceSecretDynamicSecret(t *testing.T) {
 			return nil
 		},
 	})
+}
+
+func TestAccResourceSecretRecreatedWhenDeletedOutsideTerraform(t *testing.T) {
+	secretKey := "Test-Secret-" + generateRandomString()
+	secretValue := generateRandomString()
+	projectName := "Test-Project-" + generateRandomString()
+
+	bitwardenClient, organizationId, err := newBitwardenClient()
+	if err != nil {
+		t.Fatalf("Error creating bitwardenClient: %s", err)
+	}
+
+	project, preCheckError := bitwardenClient.Projects().Create(organizationId, projectName)
+	if preCheckError != nil {
+		t.Fatal("Error creating test project for provider validation.")
+	}
+
+	var secretID string
+
+	config := SecretResourceConfig{}
+	config.key = types.StringValue(secretKey)
+	config.value = types.StringValue(secretValue)
+	config.projectId = types.StringValue(project.ID)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: buildProviderConfigFromEnvFile(t) + buildSecretResourceConfig(config),
+				Check: func(s *terraform.State) error {
+					secretID = s.RootModule().Resources["bitwarden-secrets_secret.test"].Primary.ID
+					return nil
+				},
+			},
+			{
+				PreConfig: func() {
+					if _, deleteErr := bitwardenClient.Secrets().Delete([]string{secretID}); deleteErr != nil {
+						t.Fatalf("Error deleting secret outside of terraform: %s", deleteErr)
+					}
+				},
+				Config:             buildProviderConfigFromEnvFile(t) + buildSecretResourceConfig(config),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+		CheckDestroy: func(state *terraform.State) error {
+			_, cleanUpErr := bitwardenClient.Projects().Delete([]string{project.ID})
+			if cleanUpErr != nil {
+				t.Fatalf("Error cleaning up test project: %s", cleanUpErr.Error())
+			}
+			return nil
+		},
+	})
+}
+
+func newTestSecretState(t *testing.T, r *secretResource) tfsdk.State {
+	t.Helper()
+	ctx := context.Background()
+
+	schemaResp := &fwresource.SchemaResponse{}
+	r.Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	if schemaResp.Diagnostics.HasError() {
+		t.Fatalf("unexpected schema diagnostics: %v", schemaResp.Diagnostics)
+	}
+
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	diags := state.Set(ctx, secretResourceModel{
+		ID:             types.StringValue(fakeSecretID),
+		Key:            types.StringValue("key"),
+		Value:          types.StringValue("value"),
+		Note:           types.StringValue(""),
+		ProjectID:      types.StringValue(fakeProjectID),
+		OrganizationID: types.StringValue(fakeOrganizationID),
+		CreationDate:   types.StringValue("2026-01-01 00:00:00 +0000 UTC"),
+		RevisionDate:   types.StringValue("2026-01-01 00:00:00 +0000 UTC"),
+		AvoidAmbiguous: types.BoolValue(false),
+		Length:         types.Int64Value(64),
+		Lowercase:      types.BoolValue(true),
+		MinLowercase:   types.Int64Value(1),
+		MinNumber:      types.Int64Value(1),
+		MinSpecial:     types.Int64Value(1),
+		MinUppercase:   types.Int64Value(1),
+		Numbers:        types.BoolValue(true),
+		Special:        types.BoolValue(false),
+		Uppercase:      types.BoolValue(true),
+	})
+	if diags.HasError() {
+		t.Fatalf("unexpected state diagnostics: %v", diags)
+	}
+	return state
+}
+
+func TestSecretResourceReadRemovesResourceWhenNotFound(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getErr = errFakeNotFound
+	client.secrets.listResponse = &sdk.SecretIdentifiersResponse{}
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	if !resp.State.Raw.IsNull() {
+		t.Fatal("expected the secret to be removed from state")
+	}
+}
+
+func TestSecretResourceReadKeepsStateWhenOrganizationUnreachable(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		listResponse *sdk.SecretIdentifiersResponse
+		listErr      error
+	}{
+		"listing forbidden": {listErr: errors.New("API error: Received error message from server: [404 Not Found] ")},
+		"listing text 404":  {listErr: errors.New("API error: error in response: status code 404 Not Found: ")},
+		"still listed":      {listResponse: &sdk.SecretIdentifiersResponse{Data: []sdk.SecretIdentifierResponse{{ID: fakeSecretID}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeBitwardenClient()
+			client.secrets.getErr = errFakeNotFound
+			client.secrets.listResponse = tc.listResponse
+			client.secrets.listErr = tc.listErr
+			r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+			state := newTestSecretState(t, r)
+
+			resp := &fwresource.ReadResponse{State: state}
+			r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected an error diagnostic")
+			}
+			if resp.State.Raw.IsNull() {
+				t.Fatal("expected the secret to stay in state")
+			}
+		})
+	}
+}
+
+func TestSecretResourceReadReportsOtherErrors(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getErr = fmt.Errorf("API error: error in response: status code 401 Unauthorized: ")
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic")
+	}
+}
+
+func TestSecretResourceReadHandlesSecretWithoutProject(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.getResponse = &sdk.SecretResponse{
+		ID:             fakeSecretID,
+		Key:            "key",
+		Value:          "value",
+		OrganizationID: fakeOrganizationID,
+		ProjectID:      nil,
+	}
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.ReadResponse{State: state}
+	r.Read(ctx, fwresource.ReadRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+
+	var got secretResourceModel
+	resp.State.Get(ctx, &got)
+	if !got.ProjectID.IsNull() {
+		t.Errorf("expected project_id to be null, got %q", got.ProjectID.ValueString())
+	}
+}
+
+func TestSecretResourceDeleteIgnoresNotFound(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.deleteErr = errFakeNotFound
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.DeleteResponse{State: state}
+	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+}
+
+func TestSecretResourceDeleteHandlesEmptyResponse(t *testing.T) {
+	ctx := context.Background()
+	client := newFakeBitwardenClient()
+	client.secrets.deleteResponse = &sdk.SecretsDeleteResponse{}
+	r := &secretResource{bitwardenClient: client, organizationId: fakeOrganizationID}
+	state := newTestSecretState(t, r)
+
+	resp := &fwresource.DeleteResponse{State: state}
+	r.Delete(ctx, fwresource.DeleteRequest{State: state}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error diagnostic")
+	}
+}
+
+func TestProjectIDHelpers(t *testing.T) {
+	empty := ""
+	id := fakeProjectID
+	if !projectIDState(nil).IsNull() || !projectIDState(&empty).IsNull() {
+		t.Error("expected a missing project id to map to null")
+	}
+	if projectIDState(&id).ValueString() != id {
+		t.Error("expected the project id to be kept")
+	}
+	if projectIDsArgument("") != nil {
+		t.Error("expected no project ids for an empty project id")
+	}
+	if got := projectIDsArgument(id); len(got) != 1 || got[0] != id {
+		t.Errorf("unexpected project ids: %v", got)
+	}
+}
+
+func TestSecretImportStateSetsGeneratorDefaults(t *testing.T) {
+	ctx := context.Background()
+	r := &secretResource{}
+	schemaResp := &fwresource.SchemaResponse{}
+	r.Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	state := tfsdk.State{Schema: schemaResp.Schema, Raw: tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil)}
+
+	resp := &fwresource.ImportStateResponse{State: state}
+	r.ImportState(ctx, fwresource.ImportStateRequest{ID: fakeSecretID}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+
+	var got secretResourceModel
+	if diags := resp.State.Get(ctx, &got); diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if got.Length.ValueInt64() != 64 || got.MinLowercase.ValueInt64() != 1 || got.MinSpecial.ValueInt64() != 1 ||
+		!got.Lowercase.ValueBool() || !got.Numbers.ValueBool() || !got.Uppercase.ValueBool() ||
+		got.Special.ValueBool() || got.AvoidAmbiguous.ValueBool() {
+		t.Fatalf("generator attributes are not at their defaults: %+v", got)
+	}
+
+	// With defaults in state, a plan with default config is not a new generator config,
+	// so Update keeps the imported value.
+	plan := secretResourceModel{
+		AvoidAmbiguous: types.BoolValue(false), Length: types.Int64Value(64), Lowercase: types.BoolValue(true),
+		MinLowercase: types.Int64Value(1), MinNumber: types.Int64Value(1), MinSpecial: types.Int64Value(1),
+		MinUppercase: types.Int64Value(1), Numbers: types.BoolValue(true), Special: types.BoolValue(false),
+		Uppercase: types.BoolValue(true),
+	}
+	if newGeneratorConfig(&plan, &got) {
+		t.Fatal("expected no new generator config after import")
+	}
+}
+
+func lengthValidatorConfig(t *testing.T, attrs map[string]tftypes.Value) tfsdk.Config {
+	t.Helper()
+	ctx := context.Background()
+	schemaResp := &fwresource.SchemaResponse{}
+	(&secretResource{}).Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	objType := schemaResp.Schema.Type().TerraformType(ctx).(tftypes.Object)
+	values := map[string]tftypes.Value{}
+	for name, typ := range objType.AttributeTypes {
+		values[name] = tftypes.NewValue(typ, nil)
+	}
+	for name, v := range attrs {
+		values[name] = v
+	}
+	return tfsdk.Config{Schema: schemaResp.Schema, Raw: tftypes.NewValue(objType, values)}
+}
+
+func TestLengthAtLeastMinimumsValidatorCountsDefaults(t *testing.T) {
+	num := func(n int64) tftypes.Value { return tftypes.NewValue(tftypes.Number, n) }
+	cases := []struct {
+		name    string
+		attrs   map[string]tftypes.Value
+		length  int64
+		wantErr bool
+	}{
+		{"defaults sum to 4, length 3", map[string]tftypes.Value{"length": num(3)}, 3, true},
+		{"length equals default sum", map[string]tftypes.Value{"length": num(4)}, 4, false},
+		{"2+2+2 plus default 1, length 7", map[string]tftypes.Value{"length": num(7), "min_lowercase": num(2), "min_uppercase": num(2), "min_number": num(2)}, 7, false},
+		{"2+2+2 plus default 1, length 6", map[string]tftypes.Value{"length": num(6), "min_lowercase": num(2), "min_uppercase": num(2), "min_number": num(2)}, 6, true},
+		{"unknown minimum is skipped", map[string]tftypes.Value{"length": num(3), "min_lowercase": tftypes.NewValue(tftypes.Number, tftypes.UnknownValue)}, 3, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := validator.Int64Request{
+				Path:        path.Root("length"),
+				Config:      lengthValidatorConfig(t, tc.attrs),
+				ConfigValue: types.Int64Value(tc.length),
+			}
+			resp := &validator.Int64Response{}
+			lengthAtLeastMinimumsValidator{}.ValidateInt64(context.Background(), req, resp)
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("wantErr=%v, diagnostics: %v", tc.wantErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestSecretNoteRegex(t *testing.T) {
+	for _, v := range []string{"", "a", "two words", "multi\nline"} {
+		if !secretNoteRegex.MatchString(v) {
+			t.Errorf("expected %q to be a valid note", v)
+		}
+	}
+	for _, v := range []string{" ", " a", "a ", "\tx", "x\n", "nbsp "} {
+		if secretNoteRegex.MatchString(v) {
+			t.Errorf("expected %q to be an invalid note", v)
+		}
+	}
 }

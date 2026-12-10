@@ -15,3 +15,11 @@ description: |-
 {{tffile $example }}
 
 {{ .SchemaMarkdown | trimspace }}
+{{- if .HasImport }}
+
+## Import
+
+Import is supported using the following syntax:
+
+{{codefile "shell" .ImportFile }}
+{{- end }}
