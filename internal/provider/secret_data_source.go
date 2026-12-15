@@ -170,7 +170,7 @@ func (s *secretDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	state.Key = types.StringValue(secret.Key)
 	state.Value = types.StringValue(secret.Value)
 	state.Note = types.StringValue(secret.Note)
-	state.ProjectID = types.StringValue(*secret.ProjectID)
+	state.ProjectID = projectIDState(secret.ProjectID)
 	state.OrganizationID = types.StringValue(secret.OrganizationID)
 	state.CreationDate = types.StringValue(secret.CreationDate.String())
 	state.RevisionDate = types.StringValue(secret.RevisionDate.String())
